@@ -1,0 +1,56 @@
+# 鲸鲸 Linux 使用说明
+
+## 支持范围
+
+- Ubuntu 24.04 x86_64
+- X11 桌面（Wayland 首版仅做基础运行验证）
+- 微信 Linux 官方客户端 `4.1.13.29`
+
+Linux 使用独立的 GTK4 + PyGObject 控制台，不启动 WebUI；内核仍复用
+`server.js` 与回环 `/api/*`。
+
+## 安装
+
+两种产物：
+
+- `whale-girl_<版本>_amd64.deb`：安装到 `/opt/whale-girl`，包含桌面入口和
+  systemd user service。
+- `WhaleGirl-<版本>-x86_64.AppImage`：可移值运行，由控制台管理内嵌 Node 子进程。
+
+配置和数据遵循 XDG：
+
+- 配置：`~/.config/whale-girl/config.json`
+- 数据：`~/.local/share/whale-girl/`
+
+可用 `WHALE_CONFIG_HOME`、`WHALE_DATA_HOME` 覆盖。
+
+## 启停
+
+deb：
+
+```bash
+systemctl --user status whale-girl.service
+systemctl --user start whale-girl.service
+systemctl --user stop whale-girl.service
+```
+
+AppImage 和 GTK 控制台都提供启动、停止和重启按钮。deb 默认使用 systemd；
+AppImage 默认使用私有子进程。
+
+## 微信桥认证
+
+`bridge_linux/` 严格识别微信 `4.1.13.29`，通过 AT-SPI 发送文本，通过只读
+SQLCipher 工具准备消息接收。真实客户端验收完成前不会生成
+`linux/bridge-certification.json`，因此：
+
+- `/api/status` 的 `wechatBridge.supported` 为 `false`
+- Linux Stable Release 被认证门禁阻断
+- 测试包仍可构建和下载，但不能冒充可直接接管微信的正式版
+
+## 自检
+
+```bash
+PYTHONPATH=linux python3 -B -m whale_gtk --self-check
+python3 -B -m unittest tests.test_linux_gtk tests.test_bridge_linux -v
+node --test tests/linux-packaging.test.js tests/platform-*.test.js
+```

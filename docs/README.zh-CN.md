@@ -7,12 +7,16 @@
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.2.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%2F%20Ubuntu%2024.04-0078D4)
 [![GitHub stars](https://img.shields.io/github/stars/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/stargazers)
 
 一个运行在本机的 AI 微信伙伴。她会在群里接话、记住别人说过的事，也能发预设表情包、语音和每日日记。
 
 所有操作都在一个 Windows 启动器里完成。浏览器不再提供控制台；`127.0.0.1:8787` 只给启动器和桥接调用本地 HTTP API。
+
+Ubuntu 24.04 x86_64 另有一套独立的 GTK4 控制台 `whale-girl` 和原生
+AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
+[`CHANGELOG-LINUX.md`](CHANGELOG-LINUX.md)。
 
 > **想直接使用？** 到 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe`。
 > 安装包已带 Node.js、Python 3.12 和 .NET 10 桌面运行时，装完不用再补依赖。
