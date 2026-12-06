@@ -20,7 +20,12 @@ class ServiceController:
         self.process: subprocess.Popen | None = None
 
     def _systemd_available(self) -> bool:
-        return bool(shutil.which("systemctl")) and os.environ.get("WHALE_USE_SYSTEMD") == "1"
+        if not shutil.which("systemctl"):
+            return False
+        configured = os.environ.get("WHALE_USE_SYSTEMD")
+        if configured is not None:
+            return configured == "1"
+        return self.paths.app_root.resolve() == Path("/opt/whale-girl")
 
     def systemctl(self, *args: str, check=False):
         return subprocess.run(["systemctl", "--user", *args], check=check, text=True,

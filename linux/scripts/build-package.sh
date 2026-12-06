@@ -45,6 +45,7 @@ find "$APP" -type d -name __pycache__ -prune -exec rm -rf {} +
 find "$APP" -type f -name '*.pyc' -delete
 cp "$ROOT/linux/whale-girl.desktop" "$STAGE/root/usr/share/applications/whale-girl.desktop"
 cp "$ROOT/linux/whale-girl.service" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
+sed -i "s/WHALE_PACKAGE_VERSION=0.1.0/WHALE_PACKAGE_VERSION=$VER/" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
 cp "$ROOT/website/whale.svg" "$STAGE/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
 
 cat > "$STAGE/root/usr/bin/whale-girl" <<'EOF'
@@ -52,7 +53,6 @@ cat > "$STAGE/root/usr/bin/whale-girl" <<'EOF'
 set -e
 export WHALE_APP_ROOT=${WHALE_APP_ROOT:-/opt/whale-girl}
 export PYTHONPATH="$WHALE_APP_ROOT/linux${PYTHONPATH:+:$PYTHONPATH}"
-export WHALE_PACKAGE_VERSION=${WHALE_PACKAGE_VERSION:-0.1.0}
 exec python3 -m whale_gtk "$@"
 EOF
 chmod 0755 "$STAGE/root/usr/bin/whale-girl"

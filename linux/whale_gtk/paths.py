@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,5 +40,11 @@ def core_environment(paths: Paths, env=None) -> dict[str, str]:
     out = dict(env)
     out["WHALE_CONFIG_HOME"] = str(paths.config_home)
     out["WHALE_DATA_HOME"] = str(paths.data_home)
-    out["WHALE_PACKAGE_VERSION"] = str(env.get("WHALE_PACKAGE_VERSION", "0.1.0"))
+    version = str(env.get("WHALE_PACKAGE_VERSION", "")).strip()
+    if not version:
+        try:
+            version = str(json.loads((paths.app_root / "linux" / "package.json").read_text("utf-8"))["version"])
+        except Exception:
+            version = "0.1.0"
+    out["WHALE_PACKAGE_VERSION"] = version
     return out

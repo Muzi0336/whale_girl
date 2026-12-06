@@ -10,3 +10,4 @@
 - Linux 微信桥未生成真实客户端认证记录时保持禁用，不允许 Stable 发布。
 - 新增 `linux-installer` workflow：构建 deb/AppImage、解包自检、内核 doctor、Artifact 和 Stable 认证门禁。
 - 新增 `release-all` 手动入口，可一次触发 Windows 与 Linux 两套构建；正式版本仍按平台独立 tag 发布。
+- deb 默认通过 systemd user service 启停，AppImage 使用内嵌子进程；状态版本从 `linux/package.json` 动态读取。
