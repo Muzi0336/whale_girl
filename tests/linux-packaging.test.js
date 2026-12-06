@@ -20,6 +20,7 @@ test('Linux 构建脚本覆盖 deb、AppImage 和校验值', () => {
   assert.match(script, /DEPLOY_GTK_VERSION=4 linuxdeploy/);
   assert.match(script, /WhaleGirl-\$\{VER\}-x86_64\.AppImage/);
   assert.match(script, /SHA256SUMS-linux\.txt/);
+  assert.match(script, /whale-girl\.appdata\.xml/);
 });
 
 test('Linux service 与桌面入口使用 XDG 目录', () => {
