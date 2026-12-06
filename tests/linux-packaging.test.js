@@ -17,10 +17,13 @@ test('Windows 与 Linux 使用平台前缀 tag', () => {
 test('Linux 构建脚本覆盖 deb、AppImage 和校验值', () => {
   const script = read('linux/scripts/build-package.sh');
   assert.match(script, /dpkg-deb --root-owner-group --build/);
-  assert.match(script, /DEPLOY_GTK_VERSION=4 linuxdeploy/);
+  assert.match(script, /DEPLOY_GTK_VERSION=4 linuxdeploy --appdir/);
+  assert.match(script, /appimagetool.*--runtime-file/s);
   assert.match(script, /WhaleGirl-\$\{VER\}-x86_64\.AppImage/);
   assert.match(script, /SHA256SUMS-linux\.txt/);
   assert.match(script, /cc\.zyyc\.whalegirl\.linux\.metainfo\.xml/);
+  assert.match(script, /appdir\/usr\/bin\/python3/);
+  assert.match(script, /PYTHONHOME=/);
 });
 
 test('Linux service 与桌面入口使用 XDG 目录', () => {

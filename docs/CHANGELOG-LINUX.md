@@ -14,3 +14,4 @@
 - 新增 Linux 使用说明，明确 Ubuntu 24.04、微信 `4.1.13.29`、XDG 目录和认证门禁边界。
 - Windows 构建、签名和发行文档统一迁移到 `windows-v*` 平台 tag，历史 `v*` tag 保持不变。
 - Linux 微信启动器强制启用 Qt AT-SPI 无障碍树；真实探测确认默认启动不会暴露自动化节点。
+- AppImage 内置 Python 3.12、GI/PyGObject 与系统 dist-packages，不再要求宿主预装 GTK Python 绑定。

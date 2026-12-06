@@ -94,13 +94,36 @@ build_appimage() {
   local appdir="$STAGE/AppDir"
   rm -rf "$appdir"
   mv "$STAGE/root" "$appdir"
+  local python_bin python_stdlib
+  python_bin=$(command -v python3)
+  python_stdlib=$(python3 - <<'PY'
+import sysconfig
+print(sysconfig.get_path('stdlib'))
+PY
+)
+  mkdir -p "$appdir/usr/bin" "$appdir/usr/lib"
+  cp -L "$python_bin" "$appdir/usr/bin/python3"
+  chmod 0755 "$appdir/usr/bin/python3"
+  cp -a "$python_stdlib" "$appdir/usr/lib/"
+  python3 - <<'PY' | while IFS= read -r dir; do
+import site
+for item in site.getsitepackages():
+    print(item)
+PY
+    if [[ -d "$dir" ]]; then
+      local rel="${dir#/usr/}"
+      mkdir -p "$appdir/usr/$(dirname "$rel")"
+      cp -a "$dir" "$appdir/usr/$rel"
+    fi
+  done
   cat > "$appdir/AppRun" <<'EOF'
 #!/usr/bin/env bash
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 export WHALE_APP_ROOT="$HERE/opt/whale-girl"
-export PYTHONPATH="$WHALE_APP_ROOT/linux${PYTHONPATH:+:$PYTHONPATH}"
-export PATH="$WHALE_APP_ROOT/runtime:$PATH"
+export PYTHONHOME="$HERE/usr"
+export PYTHONPATH="$WHALE_APP_ROOT/linux:$HERE/usr/lib/python3/dist-packages:$HERE/usr/local/lib/python3.12/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+export PATH="$HERE/usr/bin:$WHALE_APP_ROOT/runtime:$PATH"
 exec "$HERE/usr/bin/whale-girl" "$@"
 EOF
   chmod 0755 "$appdir/AppRun"
@@ -109,8 +132,12 @@ EOF
   cp "$ROOT/tools/remote-console/public/icon.png" "$appdir/whale-girl.png"
   command -v linuxdeploy >/dev/null || { echo "linuxdeploy is required for AppImage" >&2; exit 1; }
   command -v linuxdeploy-plugin-gtk >/dev/null || { echo "linuxdeploy-plugin-gtk is required for AppImage" >&2; exit 1; }
-  ARCH=x86_64 DEPLOY_GTK_VERSION=4 linuxdeploy --appdir "$appdir" --plugin gtk --output appimage
-  mv ./*.AppImage "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
+  ARCH=x86_64 DEPLOY_GTK_VERSION=4 linuxdeploy --appdir "$appdir" --plugin gtk
+  local appimagetool="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
+  local runtime="${APPIMAGE_RUNTIME_FILE:-$ROOT/runtime-x86_64}"
+  [[ -n "$appimagetool" && -x "$appimagetool" ]] || { echo "appimagetool is required for AppImage" >&2; exit 1; }
+  [[ -f "$runtime" ]] || { echo "AppImage runtime file is required (APPIMAGE_RUNTIME_FILE)" >&2; exit 1; }
+  ARCH=x86_64 "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
 }
 
 [[ "$MODE" == deb || "$MODE" == both ]] && build_deb

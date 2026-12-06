@@ -108,7 +108,13 @@ jobs:
             https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh \
             || curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/linuxdeploy-plugin-gtk" \
             https://ghproxy.net/https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/runtime-x86_64" \
+            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           chmod +x "$RUNNER_TEMP/linuxdeploy/"*
+          echo "APPIMAGETOOL=$RUNNER_TEMP/linuxdeploy/appimagetool" >> "$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME_FILE=$RUNNER_TEMP/linuxdeploy/runtime-x86_64" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/linuxdeploy" >> "$GITHUB_PATH"
 
       - name: 构建 deb
