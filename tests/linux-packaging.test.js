@@ -28,3 +28,9 @@ test('Linux service 与桌面入口使用 XDG 目录', () => {
   assert.match(service, /WHALE_DATA_HOME=%h\/\.local\/share\/whale-girl/);
   assert.match(read('linux/whale-girl.desktop'), /Exec=whale-girl/);
 });
+
+test('Linux Stable 认证绑定微信版本和当前提交', () => {
+  const gate = read('linux/scripts/check-bridge-certification.js');
+  assert.match(gate, /wechatVersion/);
+  assert.match(gate, /git', \['rev-parse', 'HEAD'\]/);
+});

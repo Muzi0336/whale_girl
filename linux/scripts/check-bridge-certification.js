@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..', '..');
 const expected = '4.1.13.29';
@@ -23,6 +24,11 @@ if (value.certified !== true || value.wechatVersion !== expected) {
 }
 if (!/^[0-9a-f]{40}$/.test(String(value.commit || ''))) {
   console.error('Linux bridge certification must include the verified 40-character commit');
+  process.exit(1);
+}
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+if (value.commit !== head) {
+  console.error(`Linux bridge certification commit ${value.commit} does not match HEAD ${head}`);
   process.exit(1);
 }
 console.log(JSON.stringify({ ok: true, ...value }));
