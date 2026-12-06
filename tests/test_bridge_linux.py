@@ -1,0 +1,79 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bridge_linux import version_gate
+from bridge_linux.atspi import find_wechat_nodes
+from bridge_linux.db import find_accounts
+
+
+class FakeNode:
+    def __init__(self, name="", role="", children=None, editable=False, action=False):
+        self.name = name
+        self.role = role
+        self.children = children or []
+        self.editable = editable
+        self.action = action
+        self.text = ""
+
+    def get_child_count(self):
+        return len(self.children)
+
+    def get_child_at_index(self, index):
+        return self.children[index]
+
+    def get_role_name(self):
+        return self.role
+
+    def get_name(self):
+        return self.name
+
+    def get_editable_text_iface(self):
+        return self if self.editable else None
+
+    def get_text_iface(self):
+        return self if self.editable else None
+
+    def get_action_iface(self):
+        return self if self.action else None
+
+    def set_text_contents(self, text):
+        self.text = text
+
+    def do_action(self, _):
+        self.text += " [sent]"
+
+
+class BridgeLinuxTests(unittest.TestCase):
+    def test_version_gate_accepts_exact_target(self):
+        with mock.patch.object(version_gate.shutil, "which", return_value="/usr/bin/wechat"), \
+             mock.patch.object(version_gate.os.path, "exists", return_value=True), \
+             mock.patch.object(version_gate, "_dpkg_version", return_value="4.1.13.29"):
+            self.assertEqual(version_gate.check_client_version().version, "4.1.13.29")
+
+    def test_version_gate_rejects_unknown_version(self):
+        with mock.patch.object(version_gate.shutil, "which", return_value="/usr/bin/wechat"), \
+             mock.patch.object(version_gate.os.path, "exists", return_value=True), \
+             mock.patch.object(version_gate, "_dpkg_version", return_value="4.1.14.1"):
+            with self.assertRaises(version_gate.VersionGateError):
+                version_gate.check_client_version()
+
+    def test_atspi_node_search(self):
+        input_node = FakeNode(name="输入", role="entry", editable=True)
+        send = FakeNode(name="发送", role="push button", action=True)
+        app = FakeNode(children=[FakeNode(children=[input_node, send])])
+        nodes = find_wechat_nodes(app)
+        self.assertIs(nodes.input_node, input_node)
+        self.assertIs(nodes.send_button, send)
+
+    def test_find_accounts(self):
+        root = Path(tempfile.mkdtemp(prefix="whale-linux-db-"))
+        account = root / "wxid_test"
+        (account / "db_storage").mkdir(parents=True)
+        self.assertEqual([item.account for item in find_accounts(root)], ["wxid_test"])
+
+
+if __name__ == "__main__":
+    unittest.main()
