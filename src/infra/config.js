@@ -9,6 +9,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { resolveRuntimePaths } = require('./platform');
 const { readJson } = require('./jsonFile');
 
 /**
@@ -460,7 +461,10 @@ function migrateSampling(cfg, log) {
 function loadConfig({ root = projectRoot(), env = process.env, readOnly = false } = {}) {
   const { registerSecrets } = require('./redact');
   registerSecrets(env);
-  const configPath = require('./configPath').configPath(root);
+  const runtimePaths = resolveRuntimePaths(root, env);
+  const configPath = fs.existsSync(runtimePaths.configFile) || !fs.existsSync(path.join(root, 'config.json'))
+    ? runtimePaths.configFile
+    : path.join(root, 'config.json');
   const configExists = fs.existsSync(configPath);
   // 解析失败不能悄悄当成「空配置」：那会让所有默认值顶上来，用户看到的是
   // 「配置全没了」，日志里却一个字都没有（真实事故：手填路径写了单反斜杠，
@@ -532,12 +536,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
     ...cfg,
     root,
     paths: {
-      root,
-      dataDir: path.join(root, 'data'),
+      ...runtimePaths,
       configFile: configPath,
-      settingsFile: path.join(root, 'data', 'settings.json'),
-      storeFile: path.join(root, 'data', 'store.json'),
-      logFile: path.join(root, 'data', 'whale.log'),
     },
     env: mergedEnv,
     configExists,
@@ -546,8 +546,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
 }
 
 /** 首次运行时生成 config.json，方便用户直接编辑 */
-function ensureConfigFile(root = projectRoot()) {
-  const target = require('./configPath').configPath(root);
+function ensureConfigFile(root = projectRoot(), env = process.env) {
+  const target = require('./configPath').configPath(root, env);
   if (fs.existsSync(target)) return target;
   const example = path.join(root, 'config', 'config.example.json');
   if (fs.existsSync(example)) {
