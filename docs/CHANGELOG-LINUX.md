@@ -13,3 +13,4 @@
 - deb 默认通过 systemd user service 启停，AppImage 使用内嵌子进程；状态版本从 `linux/package.json` 动态读取。
 - 新增 Linux 使用说明，明确 Ubuntu 24.04、微信 `4.1.13.29`、XDG 目录和认证门禁边界。
 - Windows 构建、签名和发行文档统一迁移到 `windows-v*` 平台 tag，历史 `v*` tag 保持不变。
+- Linux 微信启动器强制启用 Qt AT-SPI 无障碍树；真实探测确认默认启动不会暴露自动化节点。

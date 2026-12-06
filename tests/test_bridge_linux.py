@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from bridge_linux import version_gate
+from bridge_linux import app_control
 from bridge_linux.atspi import find_wechat_nodes
 from bridge_linux.db import find_accounts
 
@@ -73,6 +74,24 @@ class BridgeLinuxTests(unittest.TestCase):
         account = root / "wxid_test"
         (account / "db_storage").mkdir(parents=True)
         self.assertEqual([item.account for item in find_accounts(root)], ["wxid_test"])
+
+    def test_launch_wechat_enables_qt_accessibility(self):
+        captured = {}
+
+        class Proc:
+            pid = 4321
+
+        def fake_popen(args, **kwargs):
+            captured["args"] = args
+            captured["env"] = kwargs["env"]
+            return Proc()
+
+        with mock.patch.object(app_control.shutil, "which", return_value="/usr/bin/wechat"), \
+             mock.patch.object(app_control.subprocess, "Popen", side_effect=fake_popen):
+            self.assertEqual(app_control.launch_wechat(), 4321)
+        self.assertEqual(captured["args"], ["/usr/bin/wechat"])
+        self.assertEqual(captured["env"]["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"], "1")
+        self.assertEqual(captured["env"]["QT_ACCESSIBILITY"], "1")
 
 
 if __name__ == "__main__":
