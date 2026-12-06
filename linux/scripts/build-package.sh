@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+MODE=both
+OUT="$ROOT/artifacts/linux"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode) MODE=${2:?missing mode}; shift 2 ;;
+    --out) OUT=${2:?missing output}; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$MODE" in
+  deb|appimage|both) ;;
+  *) echo "--mode must be deb, appimage, or both" >&2; exit 2 ;;
+esac
+
+VER=$(node "$ROOT/scripts/platform-version.js" linux | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')
+NODE_BIN=${WHALE_NODE:-}
+if [[ -z "$NODE_BIN" ]]; then
+  if [[ -x "$ROOT/runtime/node" ]]; then NODE_BIN="$ROOT/runtime/node"
+  elif [[ -x "$ROOT/runtime/node.exe" ]]; then echo "runtime/node.exe is Windows-only" >&2; exit 1
+  else NODE_BIN=$(command -v node || true)
+  fi
+fi
+[[ -n "$NODE_BIN" && -x "$NODE_BIN" ]] || { echo "node binary not found" >&2; exit 1; }
+
+STAGE=$(mktemp -d "${TMPDIR:-/tmp}/whale-linux-build.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/root/opt/whale-girl"
+mkdir -p "$APP/runtime" "$APP/linux" "$STAGE/root/usr/bin" \
+  "$STAGE/root/usr/share/applications" "$STAGE/root/usr/share/icons/hicolor/scalable/apps" \
+  "$STAGE/root/usr/lib/systemd/user"
+
+cp "$NODE_BIN" "$APP/runtime/node"
+chmod 0755 "$APP/runtime/node"
+cp "$ROOT/server.js" "$ROOT/package.json" "$ROOT/LICENSE" "$APP/"
+cp -a "$ROOT/src" "$ROOT/bridge" "$ROOT/assets" "$ROOT/config" "$ROOT/docs" "$APP/"
+cp -a "$ROOT/bridge_linux" "$APP/"
+cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/package.json" "$APP/linux/"
+cp "$ROOT/linux/whale-girl.desktop" "$STAGE/root/usr/share/applications/whale-girl.desktop"
+cp "$ROOT/linux/whale-girl.service" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
+cp "$ROOT/website/whale.svg" "$STAGE/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
+
+cat > "$STAGE/root/usr/bin/whale-girl" <<'EOF'
+#!/usr/bin/env bash
+set -e
+export WHALE_APP_ROOT=${WHALE_APP_ROOT:-/opt/whale-girl}
+export PYTHONPATH="$WHALE_APP_ROOT/linux${PYTHONPATH:+:$PYTHONPATH}"
+export WHALE_PACKAGE_VERSION=${WHALE_PACKAGE_VERSION:-0.1.0}
+exec python3 -m whale_gtk "$@"
+EOF
+chmod 0755 "$STAGE/root/usr/bin/whale-girl"
+
+mkdir -p "$OUT"
+
+build_deb() {
+  local debroot="$STAGE/deb"
+  rm -rf "$debroot"
+  cp -a "$STAGE/root" "$debroot"
+  mkdir -p "$debroot/DEBIAN"
+  local bytes
+  bytes=$(du -sk "$debroot" | awk '{print $1}')
+  cat > "$debroot/DEBIAN/control" <<EOF
+Package: whale-girl
+Version: $VER
+Section: net
+Priority: optional
+Architecture: amd64
+Maintainer: Whale Girl
+Installed-Size: $bytes
+Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0, libgtk-4-1, python3-cryptography
+Description: Whale Girl Linux desktop console and local chat kernel
+EOF
+  cat > "$debroot/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  desktop-file-validate /usr/share/applications/whale-girl.desktop || true
+fi
+exit 0
+EOF
+  chmod 0755 "$debroot/DEBIAN/postinst"
+  dpkg-deb --root-owner-group --build "$debroot" "$OUT/whale-girl_${VER}_amd64.deb"
+}
+
+build_appimage() {
+  local appdir="$STAGE/AppDir"
+  rm -rf "$appdir"
+  mv "$STAGE/root" "$appdir"
+  cat > "$appdir/AppRun" <<'EOF'
+#!/usr/bin/env bash
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+export WHALE_APP_ROOT="$HERE/opt/whale-girl"
+export PYTHONPATH="$WHALE_APP_ROOT/linux${PYTHONPATH:+:$PYTHONPATH}"
+export PATH="$WHALE_APP_ROOT/runtime:$PATH"
+exec "$HERE/usr/bin/whale-girl" "$@"
+EOF
+  chmod 0755 "$appdir/AppRun"
+  ln -sf usr/share/applications/whale-girl.desktop "$appdir/whale-girl.desktop"
+  ln -sf usr/share/icons/hicolor/scalable/apps/whale-girl.svg "$appdir/whale-girl.svg"
+  command -v linuxdeploy >/dev/null || { echo "linuxdeploy is required for AppImage" >&2; exit 1; }
+  command -v linuxdeploy-plugin-gtk >/dev/null || { echo "linuxdeploy-plugin-gtk is required for AppImage" >&2; exit 1; }
+  ARCH=x86_64 linuxdeploy --appdir "$appdir" --plugin gtk --output appimage
+  mv ./*.AppImage "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
+}
+
+[[ "$MODE" == deb || "$MODE" == both ]] && build_deb
+[[ "$MODE" == appimage || "$MODE" == both ]] && build_appimage
+
+for file in "$OUT"/*; do
+  [[ -f "$file" ]] || continue
+  (cd "$OUT" && sha256sum "$(basename "$file")") >> "$OUT/SHA256SUMS-linux.txt"
+done
+sort -u "$OUT/SHA256SUMS-linux.txt" -o "$OUT/SHA256SUMS-linux.txt"
+echo "Linux packages written to $OUT"
