@@ -44,7 +44,7 @@ cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/package.json" "$APP/linux/"
 find "$APP" -type d -name __pycache__ -prune -exec rm -rf {} +
 find "$APP" -type f -name '*.pyc' -delete
 cp "$ROOT/linux/whale-girl.desktop" "$STAGE/root/usr/share/applications/whale-girl.desktop"
-cp "$ROOT/linux/whale-girl.appdata.xml" "$STAGE/root/usr/share/metainfo/whale-girl.appdata.xml"
+cp "$ROOT/linux/cc.zyyc.whalegirl.linux.metainfo.xml" "$STAGE/root/usr/share/metainfo/cc.zyyc.whalegirl.linux.metainfo.xml"
 cp "$ROOT/linux/whale-girl.service" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
 sed -i "s/WHALE_PACKAGE_VERSION=0.1.0/WHALE_PACKAGE_VERSION=$VER/" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
 cp "$ROOT/website/whale.svg" "$STAGE/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
