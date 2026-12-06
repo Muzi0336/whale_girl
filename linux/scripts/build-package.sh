@@ -41,6 +41,8 @@ cp "$ROOT/server.js" "$ROOT/package.json" "$ROOT/LICENSE" "$APP/"
 cp -a "$ROOT/src" "$ROOT/bridge" "$ROOT/assets" "$ROOT/config" "$ROOT/docs" "$APP/"
 cp -a "$ROOT/bridge_linux" "$APP/"
 cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/package.json" "$APP/linux/"
+find "$APP" -type d -name __pycache__ -prune -exec rm -rf {} +
+find "$APP" -type f -name '*.pyc' -delete
 cp "$ROOT/linux/whale-girl.desktop" "$STAGE/root/usr/share/applications/whale-girl.desktop"
 cp "$ROOT/linux/whale-girl.service" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
 cp "$ROOT/website/whale.svg" "$STAGE/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
@@ -103,18 +105,19 @@ EOF
   chmod 0755 "$appdir/AppRun"
   ln -sf usr/share/applications/whale-girl.desktop "$appdir/whale-girl.desktop"
   ln -sf usr/share/icons/hicolor/scalable/apps/whale-girl.svg "$appdir/whale-girl.svg"
+  cp "$ROOT/tools/remote-console/public/icon.png" "$appdir/whale-girl.png"
   command -v linuxdeploy >/dev/null || { echo "linuxdeploy is required for AppImage" >&2; exit 1; }
   command -v linuxdeploy-plugin-gtk >/dev/null || { echo "linuxdeploy-plugin-gtk is required for AppImage" >&2; exit 1; }
-  ARCH=x86_64 linuxdeploy --appdir "$appdir" --plugin gtk --output appimage
+  ARCH=x86_64 DEPLOY_GTK_VERSION=4 linuxdeploy --appdir "$appdir" --plugin gtk --output appimage
   mv ./*.AppImage "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
 }
 
 [[ "$MODE" == deb || "$MODE" == both ]] && build_deb
 [[ "$MODE" == appimage || "$MODE" == both ]] && build_appimage
 
-for file in "$OUT"/*; do
+rm -f "$OUT/SHA256SUMS-linux.txt"
+for file in "$OUT"/*.deb "$OUT"/*.AppImage; do
   [[ -f "$file" ]] || continue
   (cd "$OUT" && sha256sum "$(basename "$file")") >> "$OUT/SHA256SUMS-linux.txt"
 done
-sort -u "$OUT/SHA256SUMS-linux.txt" -o "$OUT/SHA256SUMS-linux.txt"
 echo "Linux packages written to $OUT"

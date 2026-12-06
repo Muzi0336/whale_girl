@@ -8,3 +8,5 @@
 - 新增 Ubuntu 24.04 x86_64 的 `.deb` 与 AppImage 构建流程。
 - 新增面向微信 `4.1.13.29` 的 Linux AT-SPI 发送、只读 SQLCipher 工具和严格版本门禁。
 - Linux 微信桥未生成真实客户端认证记录时保持禁用，不允许 Stable 发布。
+- 新增 `linux-installer` workflow：构建 deb/AppImage、解包自检、内核 doctor、Artifact 和 Stable 认证门禁。
+- 新增 `release-all` 手动入口，可一次触发 Windows 与 Linux 两套构建；正式版本仍按平台独立 tag 发布。
