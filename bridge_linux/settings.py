@@ -7,6 +7,28 @@ empty and must be rejected by the daemon.
 
 from __future__ import annotations
 
+import json
+import os
+
+from .paths import config_file
+
+
+def load_config() -> dict:
+    try:
+        value = json.loads(config_file().read_text('utf-8-sig'))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError('配置根节点必须是对象')
+    return value
+
+
+def sending_enabled(config: dict) -> bool:
+    override = os.environ.get('WHALE_LINUX_BRIDGE_SEND')
+    if override is not None:
+        return override == '1'
+    return _section(config, 'wechat').get('linuxSendEnabled') is True
+
 
 def _section(config: dict, name: str) -> dict:
     value = config.get(name)

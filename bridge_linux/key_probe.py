@@ -7,6 +7,7 @@ import os
 from .daemon import _wechat_pids, configured_db_root, select_account_for_process
 from .db import db_page_map, find_accounts, scan_process_memory
 from .version_gate import check_client_version
+from .settings import load_config
 
 
 def probe(*, max_mib: int = 2048, verify_database_snapshots: bool = False) -> dict:
@@ -16,7 +17,8 @@ def probe(*, max_mib: int = 2048, verify_database_snapshots: bool = False) -> di
     pids = _wechat_pids()
     if len(pids) != 1:
         return {"ok": False, "reason": "wechat_process_not_unique", "processCount": len(pids)}
-    account = select_account_for_process(find_accounts(configured_db_root({})), {}, pids[0])
+    config = load_config()
+    account = select_account_for_process(find_accounts(configured_db_root(config)), config, pids[0])
     if account is None:
         return {"ok": False, "reason": "account_not_unique"}
     result = {"ok": False, "clientVersion": client.version,

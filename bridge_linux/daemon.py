@@ -24,8 +24,8 @@ from .db import (
     scan_process_memory,
     message_database_paths,
 )
-from .paths import bridge_outbox_file, bridge_state_file, config_file, kernel_base_url, secure_dir
-from .settings import inbound_token
+from .paths import bridge_outbox_file, bridge_state_file, kernel_base_url, secure_dir
+from .settings import inbound_token, load_config, sending_enabled
 from .version_gate import check_client_version
 
 STOP = False
@@ -529,7 +529,7 @@ def run() -> int:
     if len(pids) > 1:
         raise RuntimeError("检测到多个微信主进程，拒绝猜测账号")
     pid = pids[0]
-    config = _load_json(config_file(), {})
+    config = load_config()
     accounts = find_accounts(configured_db_root(config))
     account = select_account_for_process(accounts, config, pid)
     if account is None:
@@ -542,7 +542,7 @@ def run() -> int:
     outbox_path = bridge_outbox_file()
     outbox = load_outbox(outbox_path)
     atspi = AtspiWechat()
-    sender_enabled = os.environ.get("WHALE_LINUX_BRIDGE_SEND") == "1"
+    sender_enabled = sending_enabled(config)
     keys: dict[str, bytes] = {}
     workdir: Path | None = None
     permission_code = ""
@@ -563,6 +563,10 @@ def run() -> int:
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
+        try:
+            sender_enabled = sending_enabled(load_config())
+        except (OSError, ValueError, TypeError):
+            sender_enabled = False
         atspi_state = atspi.inspect(ATSPI_TEST_CHAT)
         atspi_ready = bool(atspi_state.get("ok") and atspi_state.get("sendReady"))
         state_code = permission_code or "database_key_unavailable"

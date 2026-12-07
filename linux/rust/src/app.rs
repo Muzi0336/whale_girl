@@ -1045,6 +1045,8 @@ fn build_bridge(gtk: &Gtk, ui: &mut Ui) {
     );
     let guard = ui.check(gtk, "bridge.account-guard", "双开时钉死账号");
     row(gtk, safe, "双开守卫", guard, "");
+    let sending = ui.check(gtk, "bridge.send-enabled", "允许发送回复");
+    row(gtk, safe, "消息发送", sending, "");
     let pat = ui.check(gtk, "bridge.pat", "启用拍一拍");
     row(gtk, safe, "拍一拍", pat, "");
     let image_fetch = ui.entry(gtk, "bridge.image-fetch", "clear");
@@ -2723,6 +2725,11 @@ impl App {
     fn update_bridge_config_fields(&self, config: &Value) {
         self.ui.set_checked(
             &self.gtk,
+            "bridge.send-enabled",
+            bool_at(config, "wechat.linuxSendEnabled"),
+        );
+        self.ui.set_checked(
+            &self.gtk,
             "bridge.account-guard",
             bool_at(config, "wechat.accountGuard"),
         );
@@ -4159,6 +4166,7 @@ impl App {
 
     fn save_bridge(self: &Rc<Self>) {
         let guard = self.ui.checked(&self.gtk, "bridge.account-guard");
+        let sending = self.ui.checked(&self.gtk, "bridge.send-enabled");
         let pat = self.ui.checked(&self.gtk, "bridge.pat");
         let image_fetch = self
             .ui
@@ -4178,6 +4186,7 @@ impl App {
             context
                 .patch_configuration(json!({
                     "wechat.accountGuard": guard,
+                    "wechat.linuxSendEnabled": sending,
                     "features.pat": pat,
                     "wechat.imageFetchMode": image_fetch,
                     "wechat.dbDir": db_dir,
