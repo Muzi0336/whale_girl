@@ -211,6 +211,7 @@ test('AppImage Python 依赖只复制 gi/cryptography/xprop，不复制开发机
   assert.match(script, /dist_packages=\/usr\/lib\/python3\/dist-packages/);
   assert.ok(script.includes('cp -a "$dist_packages/gi"'));
   assert.ok(script.includes('cp -a "$dist_packages/cryptography"'));
+  assert.ok(script.includes('cp "$dist_packages"/_cffi_backend*.so'));
   assert.ok(script.includes('cp /usr/bin/xprop'));
   assert.doesNotMatch(script, /site\.getsitepackages/);
   assert.doesNotMatch(script, /\/usr\/local\/lib\/python/);
@@ -221,8 +222,8 @@ test('AppImage 显式部署 ELF、库和 typelib 依赖', () => {
   assert.match(script, /pkg-config or pkgconf is required/);
   assert.match(script, /gobject-introspection-1\.0/);
   assert.match(script, /dynload_dir="\$appdir\/usr\/lib\/python\$\{python_version\}\/lib-dynload"/);
-  assert.match(script, /dynload_args=\(--appdir "\$appdir" --deploy-deps-only\)/);
-  assert.match(script, /find "\$dynload_dir" -maxdepth 1 -type f -name '\*\.so'/);
+  assert.match(script, /dynload_args=\(--appdir "\$appdir" "--deploy-deps-only=\$dynload_dir"\)/);
+  assert.match(script, /find "\$dynload_dir" -maxdepth 1 -type f -name '\*\.so' -print -quit/);
   assert.match(script, /_rust\.abi3\.so/);
   assert.match(script, /libgtk-4\.so\.1/);
   assert.match(script, /libgio-2\.0\.so\.0/);
@@ -286,7 +287,7 @@ test('烟测解包到 build-* 并检查 Rust launcher、入口和关键资源', 
   assert.match(script, /LD_DEBUG=libs/);
   assert.match(script, /run_deb_gui_smoke/);
   assert.match(script, /run_appimage_gui_smoke/);
-  assert.match(script, /calling init: \$package_root\/usr\/lib\/\$lib/);
+  assert.match(script, /calling init: \$package_root\/usr\/lib\/\$lib" "\$stdout_log" "\$stderr_log"/);
 });
 
 test('plugin-manager 包内隔离 install/list/uninstall smoke 契约', () => {

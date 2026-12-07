@@ -741,7 +741,7 @@ namespace WhaleLauncher
         {
             if (!ValidId(id)) throw new InvalidDataException("插件 ID 无效");
             var filename = tutorial ? "GUIDE.md" : "README.md";
-            return $"https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/plugins/{id}/{filename}";
+            return $"https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/plugins/{id}/{filename}";
         }
 
         internal static async Task<string> ReadDocumentAsync(string id, bool tutorial)

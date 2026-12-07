@@ -8,7 +8,7 @@ const { initPromptCopy } = require('../website/author-skill');
 const root = path.resolve(__dirname, '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const skillPath = 'scripts/skills/whale-plugin-author';
-const skillUrl = `https://github.com/Banan1cee/whale-girl-plugins/tree/main/${skillPath}`;
+const skillUrl = `https://github.com/Muzi0336/WG-plugins/tree/main/${skillPath}`;
 
 async function main() {
   const guide = read('docs/插件作者入门.md');
@@ -30,7 +30,7 @@ async function main() {
   const html = fs.readFileSync(path.join(output, 'plugins/index.html'), 'utf8');
   assert.ok(html.includes(skillUrl));
   assert.ok(html.indexOf('id="author-skill"') < html.indexOf('class="catalog-layout"'), '创作入口不能埋在目录底部');
-  const command = 'npx skills add Banan1cee/whale-girl-plugins --skill whale-plugin-author --agent codex --global';
+  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   assert.ok(guide.includes(command), '入门与官网必须提供相同安装命令');
   assert.match(html, /id="author-skill-command"/);
   const commandMarkup = command.split(' ').map(token => `<span>${token}</span>`).join(' ');

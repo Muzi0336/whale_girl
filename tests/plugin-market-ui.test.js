@@ -158,7 +158,7 @@ test('开发者入口链接官方材料并提供只读 ZIP 校验', () => {
   assert.doesNotMatch(page, /PluginProtocolGuide|OnProtocolGuide/);
   assert.match(page, /SetDocumentsExpanded/);
   assert.match(page, /ShowGuide\("PluginAuthorGuide"\)/);
-  assert.match(links, /https:\/\/github\.com\/Banan1cee\/whale-girl-plugins/);
+  assert.match(links, /https:\/\/github\.com\/Muzi0336\/WG-plugins/);
   assert.match(links, /\/pulls/);
 });
 

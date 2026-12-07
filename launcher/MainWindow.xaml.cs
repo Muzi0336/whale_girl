@@ -968,10 +968,6 @@ namespace WhaleLauncher
 
         private void OnOpenSponsor(object sender, RoutedEventArgs e) => OpenExternal(SponsorPage, "打开赞助页面失败");
 
-        /// <summary>常驻 Star 入口：和状态页那条细条用同一个仓库地址。</summary>
-        private void OnOpenStar(object sender, RoutedEventArgs e)
-            => OpenExternal(StarPrompt.RepositoryUrl, "打开 GitHub 失败");
-
         private void OpenExternal(string url, string failureTitle)
         {
             try

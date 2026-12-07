@@ -950,7 +950,7 @@ internal static class Program
                 ["Description"] = description,
                 ["Api"] = 5,
                 ["Kind"] = "plugin",
-                ["Download"] = "https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/demo-" + i + ".zip",
+                ["Download"] = "https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/demo-" + i + ".zip",
                 ["Sha256"] = new string('a', 64),
                 ["DiscussionIssue"] = 7,
                 ["ExecutionTimeoutMs"] = 30000,

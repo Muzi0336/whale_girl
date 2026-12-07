@@ -8,7 +8,6 @@
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.2.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%2F%20Ubuntu%2024.04-0078D4)
-[![GitHub stars](https://img.shields.io/github/stars/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/stargazers)
 
 A local-first AI companion for WeChat. She replies in group chats, remembers what people tell her, and can also send stickers, voice messages, and daily diary entries.
 
@@ -100,7 +99,7 @@ The full field list is in [`docs/设置说明.md`](docs/设置说明.md). Owner 
 
 ## Make a plugin with AI
 
-Use the official [whale-plugin-author skill](https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author) with a coding AI. The [download guide](docs/插件作者入门.md) contains a copyable prompt for installing the skill. The skill lives in the coding AI tool, not in Whale Girl.
+Use the official [whale-plugin-author skill](https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author) with a coding AI. The [download guide](docs/插件作者入门.md) contains a copyable prompt for installing the skill. The skill lives in the coding AI tool, not in Whale Girl.
 
 ## Documentation
 
@@ -194,16 +193,6 @@ The Windows launcher and installer for the 4.2.0 preview passed SignPath test si
 
 Current release builds are **not signed yet**, so Windows may show "Unknown publisher". Verify `SHA256SUMS.txt` from the release before installing. The signing policy is in [`docs/CODE_SIGNING_POLICY.md`](docs/CODE_SIGNING_POLICY.md); the privacy policy is in [`docs/PRIVACY.md`](docs/PRIVACY.md).
 
-## Star History
-
-<a href="https://star-history.com/#Banan1cee/whale_girl&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date&theme=dark" />
-    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date" width="800" />
-  </picture>
-</a>
-
-Rendered on demand by [star-history.com](https://star-history.com/#Banan1cee/whale_girl&Date). The chart follows the current star count by itself — nothing needs to be rebuilt or re-committed.
 
 ## Acknowledgements
 

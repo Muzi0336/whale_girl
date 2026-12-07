@@ -224,6 +224,7 @@ PY
   [[ -d "$dist_packages/cryptography" ]] || { echo "system python cryptography package is missing" >&2; exit 1; }
   cp -a "$dist_packages/gi" "$appdir/usr/lib/python3/dist-packages/"
   cp -a "$dist_packages/cryptography" "$appdir/usr/lib/python3/dist-packages/"
+  cp "$dist_packages"/_cffi_backend*.so "$appdir/usr/lib/python3/dist-packages/"
   find "$appdir/usr/lib/python3/dist-packages/gi" "$appdir/usr/lib/python3/dist-packages/cryptography" \
     -type f -name '*.pyc' -delete
   find "$appdir/usr/lib/python3/dist-packages/gi" "$appdir/usr/lib/python3/dist-packages/cryptography" \
@@ -295,11 +296,11 @@ EOF
   deploy_args+=(--plugin gtk)
   TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
     ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${deploy_args[@]}"
-  dynload_args=(--appdir "$appdir" --deploy-deps-only)
-  while IFS= read -r dynlib; do
-    dynload_args+=(--library "$dynlib")
-  done < <(find "$dynload_dir" -maxdepth 1 -type f -name '*.so' -print)
-  [[ ${#dynload_args[@]} -gt 2 ]] || { echo "python lib-dynload has no shared extensions to deploy" >&2; exit 1; }
+  find "$dynload_dir" -maxdepth 1 -type f -name '*.so' -print -quit | grep -q . || {
+    echo "python lib-dynload has no shared extensions to deploy" >&2
+    exit 1
+  }
+  dynload_args=(--appdir "$appdir" "--deploy-deps-only=$dynload_dir")
   TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
     ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${dynload_args[@]}"
   mkdir -p "$appdir/usr/lib/girepository-1.0"
@@ -589,8 +590,8 @@ run_appimage_gui_smoke() {
   ! grep -Fq 'Gtk-CRITICAL' "$stderr_log" || { echo "AppImage GUI smoke: Gtk-CRITICAL detected" >&2; return 1; }
   for lib in libgtk-4.so.1 libgio-2.0.so.0 libgobject-2.0.so.0; do
     found=0
-    grep -Fq "calling init: $package_root/usr/lib/$lib" "$stderr_log" && found=1
-    grep -Fq "file=$package_root/usr/lib/$lib" "$stderr_log" && found=1
+    grep -Fq "calling init: $package_root/usr/lib/$lib" "$stdout_log" "$stderr_log" && found=1
+    grep -Fq "file=$package_root/usr/lib/$lib" "$stdout_log" "$stderr_log" && found=1
     [[ $found -eq 1 ]] || { echo "AppImage GUI smoke: $lib not loaded from package usr/lib" >&2; return 1; }
   done
 }

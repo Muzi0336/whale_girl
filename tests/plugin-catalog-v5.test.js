@@ -18,11 +18,11 @@ const catalogSource = fs.readFileSync(path.join(root, 'launcher', 'PluginCatalog
 const marketSource = fs.readFileSync(path.join(root, 'launcher', 'PluginMarket.cs'), 'utf8');
 
 test('Catalog：V5 常量、根前缀推导、唯一裸 raw 链接与失败回退', () => {
-  assert.match(catalogSource, /V5CatalogUrl = "https:\/\/raw\.githubusercontent\.com\/Banan1cee\/whale-girl-plugins\/main\/index-v5\.json"/);
+  assert.match(catalogSource, /V5CatalogUrl = "https:\/\/raw\.githubusercontent\.com\/Muzi0336\/WG-plugins\/main\/index-v5\.json"/);
   assert.match(catalogSource, /MarketRoot = V5CatalogUrl\[\.\.\(V5CatalogUrl\.LastIndexOf\('\/'\) \+ 1\)\]/);
   assert.match(catalogSource, /PersonaCatalogUrl = MarketRoot \+ "index-personas\.json"/);
   assert.doesNotMatch(catalogSource, /LegacyCatalogUrls|LoadLegacyCatalogAsync|ParseLegacyCatalog/);
-  const rawLinks = catalogSource.match(/raw\.githubusercontent\.com\/Banan1cee\/whale-girl-plugins/g) || [];
+  const rawLinks = catalogSource.match(/raw\.githubusercontent\.com\/Muzi0336\/WG-plugins/g) || [];
   assert.equal(rawLinks.length, 1, '只允许 V5CatalogUrl 这一条裸 raw 链接');
   assert.match(catalogSource, /var pluginTask = LoadV5Async\(\);[\s\S]*?var personaTask = LoadCatalogAsync\(PersonaCatalogUrl/,
     '功能插件与人设目录应并行发起');
@@ -82,7 +82,7 @@ using WhaleLauncher;
 
 void Check(bool ok, string name) { if (!ok) throw new Exception(name); }
 
-const string Root = "https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/";
+const string Root = "https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/";
 string Sha = new string('a', 64);
 
 string ValidV5(string level4Manifest, string entryExtra) => """

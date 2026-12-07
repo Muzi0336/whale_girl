@@ -8,7 +8,6 @@
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.2.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20%2F%20Ubuntu%2024.04-0078D4)
-[![GitHub stars](https://img.shields.io/github/stars/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/stargazers)
 
 一个运行在本机的 AI 微信伙伴。她会在群里接话、记住别人说过的事，也能发预设表情包、语音和每日日记。
 
@@ -181,17 +180,6 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 4.2.0 预览版的 Windows 启动器和安装包已通过 SignPath 测试签名及安装验证。正式发行签名尚未启用。[查看 GitHub Actions 验证结果](https://github.com/Banan1cee/whale_girl/actions/runs/45573742923)
 
 当前发行包**尚未签名**，Windows 可能提示「未知发布者」；安装前请核对 Release 里的 `SHA256SUMS.txt`。签名策略见 [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md)，隐私政策见 [`PRIVACY.md`](PRIVACY.md)。
-
-## Star 增长曲线
-
-<a href="https://star-history.com/#Banan1cee/whale_girl&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date&theme=dark" />
-    <img alt="Star 增长曲线" src="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date" width="800" />
-  </picture>
-</a>
-
-图由 [star-history.com](https://star-history.com/#Banan1cee/whale_girl&Date) 按需渲染，随 star 数自动更新，不用重新提交图片；加载不出来时点开站点看同一张曲线。
 
 ## 致谢
 
