@@ -226,7 +226,9 @@ def _heartbeat(
         "platform": "wechat",
         "uia": atspi_ready,
         "rest": db_ready,
-        "listener": atspi_ready or db_ready,
+        # Current accessibility snapshots lack sender/direction metadata and
+        # never reach the inbound webhook; only the database is a listener.
+        "listener": db_ready,
         "ffmpeg": False,
         "account": account.account if account else "",
         "account_wxid": account.account.rsplit("_", 1)[0] if account else "",
@@ -559,6 +561,11 @@ def run() -> int:
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
         atspi_state = atspi.inspect(ATSPI_TEST_CHAT)
         atspi_ready = bool(atspi_state.get("ok") and atspi_state.get("sendReady"))
+        state_code = permission_code or "database_key_unavailable"
+        if workdir:
+            state_code = "database_ready"
+        elif not atspi_ready:
+            state_code = str(atspi_state.get("reason") or "atspi_unavailable")
         try:
             _heartbeat(
                 account,
@@ -566,9 +573,7 @@ def run() -> int:
                 token=token,
                 atspi_ready=atspi_ready,
                 db_ready=bool(workdir),
-                state_code=(
-                    "atspi_ready" if atspi_ready else str(atspi_state.get("reason") or "atspi_unavailable")
-                ),
+                state_code=state_code,
             )
         except Exception as exc:
             code, api_path = failure_diagnostic(exc)

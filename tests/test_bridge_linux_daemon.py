@@ -40,6 +40,21 @@ class FakeOpener:
 
 
 class BridgeLinuxDaemonTests(unittest.TestCase):
+    def test_accessibility_diagnostics_do_not_claim_inbound_listener(self):
+        with mock.patch.object(daemon, '_post', return_value={'ok': True}) as post:
+            daemon._heartbeat(None, 123, token='fixture', atspi_ready=True,
+                              db_ready=False, state_code='memory_permission_denied')
+        body = post.call_args.args[1]
+        self.assertTrue(body['uia'])
+        self.assertFalse(body['listener'])
+        self.assertEqual(body['account_why'], 'memory_permission_denied')
+
+    def test_database_listener_is_reported_without_current_chat(self):
+        with mock.patch.object(daemon, '_post', return_value={'ok': True}) as post:
+            daemon._heartbeat(None, 123, token='fixture', atspi_ready=False,
+                              db_ready=True, state_code='database_ready')
+        self.assertTrue(post.call_args.args[1]['listener'])
+
     def test_first_accessibility_snapshot_is_baseline_only(self):
         planned, entry, reset = daemon.plan_accessibility_messages(None, "文件传输助手", ("old",))
         self.assertEqual(planned, [])
