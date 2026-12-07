@@ -152,10 +152,10 @@ impl Ui {
         gtk.add_class(top, "topbar");
         gtk.margins(top, 8, 14, 8, 14);
         gtk.append(top, gtk.styled_label("鲸鲸", "brand", 0.0, false));
-        gtk.append(
-            top,
-            gtk.styled_label("Linux 原生控制台", "muted", 0.0, false),
-        );
+        let console_label = gtk.styled_label("Linux 原生控制台", "muted", 0.0, false);
+        gtk.label_set_max_width_chars(console_label, 20);
+        gtk.label_set_ellipsize_end(console_label);
+        gtk.append(top, console_label);
         gtk.append(
             top,
             gtk.styled_label(
@@ -169,11 +169,16 @@ impl Ui {
         gtk.expand(spacer, true, false);
         gtk.append(top, spacer);
         let runtime = gtk.styled_label("内核：检查中", "pill", 0.5, false);
+        gtk.label_set_max_width_chars(runtime, 30);
+        gtk.label_set_ellipsize_end(runtime);
         gtk.append(top, runtime);
-        let start = gtk.button("▶ 启动内核");
+        let start = gtk.button("启动");
         gtk.add_class(start, "primary");
-        let stop = gtk.button("■ 停止内核");
-        let restart = gtk.button("↻ 重启内核");
+        let stop = gtk.button("停止");
+        let restart = gtk.button("重启");
+        gtk.set_tooltip(start, "启动内核；由 supervisor 按既定顺序启动内核和桥");
+        gtk.set_tooltip(stop, "停止内核与桥；不直接退出、重启或杀死已登录微信");
+        gtk.set_tooltip(restart, "重启内核与桥；不直接退出、重启或杀死已登录微信");
         for button in [start, stop, restart] {
             gtk.add_class(button, "top-action");
             gtk.append(top, button);
@@ -228,6 +233,8 @@ impl Ui {
             0.0,
             true,
         );
+        gtk.label_set_max_width_chars(global_status, 120);
+        gtk.label_set_ellipsize_end(global_status);
         gtk.expand(global_status, true, false);
         gtk.append(footer, global_status);
         let path_label = gtk.styled_label(
@@ -236,6 +243,8 @@ impl Ui {
             1.0,
             false,
         );
+        gtk.label_set_max_width_chars(path_label, 72);
+        gtk.label_set_ellipsize_end(path_label);
         gtk.append(footer, path_label);
         gtk.append(shell, footer);
 
@@ -270,11 +279,14 @@ impl Ui {
         gtk.margins(page, 22, 26, 22, 24);
         let header = gtk.hbox(10);
         let heading = gtk.vbox(3);
-        gtk.append(heading, gtk.styled_label(title, "page-title", 0.0, false));
-        gtk.append(
-            heading,
-            gtk.styled_label(subtitle, "page-subtitle", 0.0, true),
-        );
+        let title_label = gtk.styled_label(title, "page-title", 0.0, false);
+        gtk.label_set_max_width_chars(title_label, 28);
+        gtk.label_set_ellipsize_end(title_label);
+        gtk.append(heading, title_label);
+        let subtitle_label = gtk.styled_label(subtitle, "page-subtitle", 0.0, true);
+        gtk.label_set_max_width_chars(subtitle_label, 100);
+        gtk.label_set_ellipsize_end(subtitle_label);
+        gtk.append(heading, subtitle_label);
         gtk.expand(heading, true, false);
         gtk.append(header, heading);
         let actions = gtk.hbox(7);
@@ -476,6 +488,7 @@ fn build_status(gtk: &Gtk, ui: &mut Ui) {
     gtk.append(actions, refresh);
 
     let cards = gtk.hbox(10);
+    gtk.box_homogeneous(cards, true);
     for (key, title) in [("kernel", "内核"), ("bridge", "桥接"), ("wechat", "微信")] {
         let (card, inner) = section_card(gtk, title, "");
         gtk.expand(card, true, false);
@@ -487,6 +500,7 @@ fn build_status(gtk: &Gtk, ui: &mut Ui) {
             0.0,
             true,
         );
+        gtk.label_set_max_width_chars(value, 24);
         gtk.append(inner, value);
         gtk.append(cards, card);
     }

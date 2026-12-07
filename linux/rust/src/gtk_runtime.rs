@@ -15,6 +15,8 @@ pub const GTK_ALIGN_START: c_int = 1;
 pub const GTK_ALIGN_FILL: c_int = 0;
 pub const GTK_WRAP_WORD_CHAR: c_int = 2;
 pub const GTK_POLICY_AUTOMATIC: c_int = 1;
+pub const GTK_POLICY_NEVER: c_int = 2;
+pub const PANGO_ELLIPSIZE_END: c_int = 3;
 const GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: u32 = 600;
 
 type FnVoid = unsafe extern "C" fn();
@@ -31,6 +33,8 @@ type FnBoxAppend = unsafe extern "C" fn(*mut GtkWidget, *mut GtkWidget);
 type FnLabelNew = unsafe extern "C" fn(*const c_char) -> *mut GtkWidget;
 type FnLabelXAlign = unsafe extern "C" fn(*mut GtkWidget, f32);
 type FnLabelWrap = unsafe extern "C" fn(*mut GtkWidget, c_int);
+type FnLabelSetI32 = unsafe extern "C" fn(*mut GtkWidget, c_int);
+type FnBoxHomogeneous = unsafe extern "C" fn(*mut GtkWidget, c_int);
 type FnCssNew = unsafe extern "C" fn() -> *mut GObject;
 type FnCssLoad = unsafe extern "C" fn(*mut GObject, *const c_char, isize);
 type FnWidgetDisplay = unsafe extern "C" fn(*mut GtkWidget) -> *mut c_void;
@@ -45,6 +49,7 @@ type FnStackAdd = unsafe extern "C" fn(*mut GtkWidget, *mut GtkWidget, *const c_
 type FnScrolledNew = unsafe extern "C" fn() -> *mut GtkWidget;
 type FnScrolledSetChild = unsafe extern "C" fn(*mut GtkWidget, *mut GtkWidget);
 type FnScrolledPolicy = unsafe extern "C" fn(*mut GtkWidget, c_int, c_int);
+type FnScrolledPropagate = unsafe extern "C" fn(*mut GtkWidget, c_int);
 type FnButtonNew = unsafe extern "C" fn(*const c_char) -> *mut GtkWidget;
 type FnCheckNew = unsafe extern "C" fn(*const c_char) -> *mut GtkWidget;
 type FnEntryNew = unsafe extern "C" fn() -> *mut GtkWidget;
@@ -152,6 +157,8 @@ pub struct Gtk {
     label_new: FnLabelNew,
     label_set_xalign: FnLabelXAlign,
     label_set_wrap: FnLabelWrap,
+    label_set_max_width_chars: FnLabelSetI32,
+    label_set_ellipsize: FnLabelSetI32,
     css_provider_new: FnCssNew,
     css_provider_load_from_data: FnCssLoad,
     widget_get_display: FnWidgetDisplay,
@@ -168,6 +175,7 @@ pub struct Gtk {
     widget_add_css_class: FnStr,
     widget_remove_css_class: FnStr,
     widget_set_visible: FnWidgetSetI32,
+    widget_set_tooltip_text: FnWidgetSetText,
     label_set_text: FnWidgetSetText,
     label_set_selectable: FnWidgetSetI32,
     stack_new: unsafe extern "C" fn() -> *mut GtkWidget,
@@ -176,6 +184,8 @@ pub struct Gtk {
     scrolled_window_new: FnScrolledNew,
     scrolled_window_set_child: FnScrolledSetChild,
     scrolled_window_set_policy: FnScrolledPolicy,
+    scrolled_window_set_propagate_natural_width: FnScrolledPropagate,
+    box_set_homogeneous: FnBoxHomogeneous,
     button_new: FnButtonNew,
     check_button_new: FnCheckNew,
     check_button_get_active: FnWidgetGetActive,
@@ -244,6 +254,8 @@ impl Gtk {
                 label_new: symbol!(gtk, "gtk_label_new"),
                 label_set_xalign: symbol!(gtk, "gtk_label_set_xalign"),
                 label_set_wrap: symbol!(gtk, "gtk_label_set_wrap"),
+                label_set_max_width_chars: symbol!(gtk, "gtk_label_set_max_width_chars"),
+                label_set_ellipsize: symbol!(gtk, "gtk_label_set_ellipsize"),
                 css_provider_new: symbol!(gtk, "gtk_css_provider_new"),
                 css_provider_load_from_data: symbol!(gtk, "gtk_css_provider_load_from_data"),
                 widget_get_display: symbol!(gtk, "gtk_widget_get_display"),
@@ -263,6 +275,7 @@ impl Gtk {
                 widget_add_css_class: symbol!(gtk, "gtk_widget_add_css_class"),
                 widget_remove_css_class: symbol!(gtk, "gtk_widget_remove_css_class"),
                 widget_set_visible: symbol!(gtk, "gtk_widget_set_visible"),
+                widget_set_tooltip_text: symbol!(gtk, "gtk_widget_set_tooltip_text"),
                 label_set_text: symbol!(gtk, "gtk_label_set_text"),
                 label_set_selectable: symbol!(gtk, "gtk_label_set_selectable"),
                 stack_new: symbol!(gtk, "gtk_stack_new"),
@@ -271,6 +284,11 @@ impl Gtk {
                 scrolled_window_new: symbol!(gtk, "gtk_scrolled_window_new"),
                 scrolled_window_set_child: symbol!(gtk, "gtk_scrolled_window_set_child"),
                 scrolled_window_set_policy: symbol!(gtk, "gtk_scrolled_window_set_policy"),
+                scrolled_window_set_propagate_natural_width: symbol!(
+                    gtk,
+                    "gtk_scrolled_window_set_propagate_natural_width"
+                ),
+                box_set_homogeneous: symbol!(gtk, "gtk_box_set_homogeneous"),
                 button_new: symbol!(gtk, "gtk_button_new_with_label"),
                 check_button_new: symbol!(gtk, "gtk_check_button_new_with_label"),
                 check_button_get_active: symbol!(gtk, "gtk_check_button_get_active"),
@@ -375,8 +393,20 @@ impl Gtk {
         unsafe { (self.label_set_selectable)(label, 1) }
     }
 
+    pub fn label_set_max_width_chars(&self, label: *mut GtkWidget, chars: i32) {
+        unsafe { (self.label_set_max_width_chars)(label, chars.max(1)) }
+    }
+
+    pub fn label_set_ellipsize_end(&self, label: *mut GtkWidget) {
+        unsafe { (self.label_set_ellipsize)(label, PANGO_ELLIPSIZE_END) }
+    }
+
     pub fn set_visible(&self, widget: *mut GtkWidget, visible: bool) {
         unsafe { (self.widget_set_visible)(widget, i32::from(visible)) }
+    }
+
+    pub fn set_tooltip(&self, widget: *mut GtkWidget, text: &str) {
+        unsafe { (self.widget_set_tooltip_text)(widget, cstring(text).as_ptr()) }
     }
 
     pub fn add_class(&self, widget: *mut GtkWidget, css_class: &str) {
@@ -403,11 +433,16 @@ impl Gtk {
         unsafe {
             let scroll = (self.scrolled_window_new)();
             (self.scrolled_window_set_child)(scroll, child);
-            (self.scrolled_window_set_policy)(scroll, GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
+            (self.scrolled_window_set_policy)(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+            (self.scrolled_window_set_propagate_natural_width)(scroll, 0);
             (self.widget_set_hexpand)(scroll, 1);
             (self.widget_set_vexpand)(scroll, 1);
             scroll
         }
+    }
+
+    pub fn box_homogeneous(&self, widget: *mut GtkWidget, homogeneous: bool) {
+        unsafe { (self.box_set_homogeneous)(widget, i32::from(homogeneous)) }
     }
 
     pub fn text_view(&self, initial: &str) -> *mut GtkWidget {
