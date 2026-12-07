@@ -60,7 +60,7 @@ const PROVIDERS = {
     // 默认用免费额度最稳的 flash 档；plus / max 作为能力升级项。
     model: 'qwen3.8-flash',
     needsKey: true,
-    hint: '阿里云百炼开通后拿 Key（sk- 开头）。qwen3.8-flash / qwen3.7-flash / qwen3.7-plus / qwen3.8-max 支持图像输入；语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流',
+    hint: '阿里云百炼开通后拿 Key（sk- 开头）。qwen3.7 / qwen3.8 支持官方搜索；qwen4.0 系列可在模型框直接填写。语音转写使用专用 qwen3-asr-flash。报 429 请检查额度和限流',
     models: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
     // 百炼当前图文模型均走多模态能力，不能把 Flash 系列误标为仅文本。
     visionModels: ['qwen3.8-flash', 'qwen3.7-flash', 'qwen3.7-plus', 'qwen3.8-max'],
@@ -169,20 +169,24 @@ const DEFAULT_CONFIG = {
     master: {
       names: [],
       wxids: [],
+      ownerContacts: { entries: [] },
     },
     // 主人骂她时能不能还嘴（默认关：只许委屈不许骂回去）
     masterRoast: false,
-    newBehavior: true,
   },
   chat: {
     privateMaxChars: 100, groupMaxChars: 70, historyTurns: 120, groupHistoryTurns: 100,
-    maxBubbles: 2, discussionMaxChars: 400, emojiChance: 0,
+    maxBubbles: 2, emojiChance: 0,
     // 连续消息收集：最后一条后安静多久再处理；群聊另有从首条开始的最大等待。
     messageSettleMs: 1500, groupMaxBatchWaitMs: 5000,
+    // 单轮对话预算（毫秒）：网关给每轮建一个 AbortController 并在这个时间后取消本轮。
+    // 0 = 不限（交给下游自己的超时），上限 600000，防止一轮把会话队列长期占住。
+    turnTimeoutMs: 120000,
   },
   // 联网：问天气/新闻这类实时问题时现搜。city 用来把「今天天气怎么样」补成「上海 天气」，
   // 搜到的结果准得多；留空就按对方原话搜（也能用，但经常搜到别的城市）。
   // enabled 是内部/测试用闸门：设置页不提供，加载配置时强制 true。API 搜索另有总开关。
+  agentTools: { enabled: true, webSearch: true, plugins: [] },
   websearch: {
     enabled: true,
     city: '',
@@ -190,6 +194,7 @@ const DEFAULT_CONFIG = {
     // API 搜索：一个总开关；开启后才使用 providers 里勾选的搜索 API。
     api: { enabled: true, followChat: true, providers: [] },
     deepseek: { apiKey: '' },
+    qwen: { apiKey: '' },
     // 知乎开放平台：免费额度有限，默认 4999 次/天，超了只走本地搜索。
     zhihu: { accessSecret: '', dailyLimit: 4999 },
   },
@@ -237,15 +242,25 @@ const DEFAULT_CONFIG = {
     ensureSend: false,
   },
   // 图片理解：默认智谱 GLM-4V-Flash（免费）
+  // 拍一拍的行为参数（设置页：http://127.0.0.1:<端口>/pat）
+  //   replyChance  被拍之后回一句文字的概率，0 = 只回拍不说话
+  //   backChance   被拍之后回拍的概率（只对私聊生效，群里拍不准人）
+  //   cooldownSec  同一会话两次回拍的最小间隔（秒），0 = 不限制
+  //   maxPerHour   每小时最多回拍几次，0 = 不限
+  pat: {
+    replyChance: 1,
+    backChance: 1,
+    cooldownSec: 8,
+    maxPerHour: 0,
+  },
   features: {
-    javascriptPlugins: false,
+    plugins: false,
     stickers: false,
-    // 系统提示词静态化（前缀缓存）：关掉 = 回到「每轮都塞时间/心情/说话人」的旧行为
-    staticSystem: true,
+    // 微信拍一拍：被拍时回应；私聊聊「拍拍我」时回拍。群聊不主动拍，避免拍错人。
+    pat: true,
     // 环境信息注入（系统 / 时区 / 所在地）：关掉 = system 里没有 <env> 块
     envContext: true,
     groupAddressGuard: true,
-    fightQuoteCheck: true,
     mediaCleanup: true,
     memorySnapshot: true,
     // 群聊关系加载（A 提到 B）：默认开，可在「实验开关」里关
@@ -269,6 +284,10 @@ const DEFAULT_CONFIG = {
     model: 'qwen3-asr-flash',
     timeoutMs: 90000,
     maxSeconds: 120,
+  },
+  // 插件只能提交 coverId；真实根目录只由宿主配置决定，默认不开放。
+  cover: {
+    dataRoot: '',
   },
   // 主动搭话（没事时她自己来问一句「在干啥 / 累不累」）
   care: {
@@ -313,6 +332,7 @@ const DEFAULT_CONFIG = {
     account: '',
     accountGuard: true,
     windowHwnd: 0,
+    imageFetchMode: 'clear',
     // 零焦点发送通道（bridge/bg_sender.py）。桥接自己也会解析这一块，
     // 这里放默认值是为了：启动器能看到、configSchema 能校验、/api/status 能展示。
     bgSend: {
@@ -465,6 +485,8 @@ function loadConfig({ root = projectRoot(), env = process.env, readOnly = false 
     }
   }
   const cfg = deepMerge(DEFAULT_CONFIG, fromFile);
+  // 旧版默认值会主动打开微信预览，升级后需重新手动选择窗口截图。
+  if (cfg.wechat?.imageFetchMode === 'preview') cfg.wechat.imageFetchMode = 'clear';
   // 旧版手动设置没有跟随标记；升级不能把它们当新默认覆盖。
   const oldVoice = fromFile.voice;
   if (oldVoice && !Object.prototype.hasOwnProperty.call(oldVoice, 'provider') && (oldVoice.baseUrl || oldVoice.apiKey || oldVoice.model)) cfg.voice.provider = 'auto';
@@ -722,7 +744,10 @@ function resolveVoiceConfig(cfg) {
 
 function resolveSearchConfig(cfg) {
   const w = cfg.websearch || {};
-  return w.api?.followChat === true ? require('./modelFollow').followSearch(resolveRuntime(cfg), w) : w;
+  // 搜索路线由当前聊天模型能力强制决定。跟随开关只决定“没有原生能力的模型”
+  // 是否借用用户曾经保存的 DS/千问 Key，不能覆盖 DS Flash / DS Pro / 千问的
+  // 固定规则，否则界面与运行时容易再次分叉。
+  return require('./modelFollow').followSearch(resolveRuntime(cfg), w, loadSettings(cfg));
 }
 
 module.exports = {

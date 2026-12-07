@@ -8,7 +8,7 @@ const { validateSupport } = require('./website-support');
 const APP = 'https://github.com/Banan1cee/whale_girl';
 const MARKET = 'https://github.com/Banan1cee/whale-girl-plugins';
 const ORIGIN = 'https://bot.zyyc.cc/';
-const INDEXES = new Set(['index.json', 'index-v2.json', 'index-v3.json', 'index-v4.json', 'index-personas.json']);
+const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const date = value => dateFormat.format(new Date(value));
@@ -87,7 +87,7 @@ function notes(body) {
 }
 
 function header(prefix, current) {
-  const nav = [['', '首页'], ['downloads/', '下载中心'], ['plugins/', '插件市场'], ['support/', '支持我们'], ['team/', '团队']];
+  const nav = [['', '首页'], ['downloads/', '下载中心'], ['guide/', '使用教程'], ['plugins/', '插件市场'], ['support/', '支持我们'], ['team/', '团队']];
   return `<a class="skip" href="#main">跳转到主要内容</a><header class="header"><nav class="nav wrap" aria-label="主导航">
     <a class="brand" href="${prefix}" aria-label="鲸鲸首页"><img class="brand-icon" src="${prefix}images/launcher-icon.png" alt="" width="256" height="256"><span>鲸鲸 <span class="brand-en">Whale Girl</span></span></a>
     <button class="menu-toggle icon-button" aria-label="打开导航" aria-expanded="false" aria-controls="nav-links"><span></span><span></span></button>
@@ -119,6 +119,149 @@ function intro(kicker, title, description) {
   return `<div class="page-intro"><div><p class="eyebrow">${e(kicker)}</p><h1>${title}</h1></div><p class="page-lead">${description}</p></div>`;
 }
 
+function guidePage() {
+  return intro('使用教程', '让鲸鲸回你第一条微信', '从下载、配置模型到微信里收到回复。已装好的用户也可以直接跳到对应功能。') + `
+  <article class="guide-content prose">
+    <nav class="info-panel" aria-label="本页教程目录">
+      <h2>本页目录</h2>
+      <div class="inline-links"><a href="#install">下载与安装</a><a href="#model">配置模型</a><a href="#wechat-bridge">接入微信</a><a href="#first-reply">测试第一条回复</a><a href="#workbench-43">4.3 功能设置</a><a href="#troubleshooting">常见问题</a><a href="#phone-control">手机远程控制</a><a href="#plugins">安装插件</a><a href="#data">备份与隐私</a><a href="#recovery">升级与恢复</a></div>
+    </nav>
+
+    <section class="page-section" aria-labelledby="install">
+      <h2 id="install">下载与安装</h2>
+      <p>准备一台 Windows 10 或 11 电脑、已登录的微信 4.x 桌面版，以及一个可用的模型 API Key。第一次建议用微信小号和测试群。</p>
+      <ol class="steps">
+        <li>打开<a href="../downloads/">下载中心</a>，选择最新正式发行，在发行文件里下载以 <code>-setup.exe</code> 结尾的 Windows 安装包。</li>
+        <li>运行安装包。安装路径建议使用英文，例如 <code>D:\\whale-girl</code>。安装包自带运行环境。</li>
+        <li>从桌面打开「鲸鲸」。已有旧版的用户可先阅读<a href="#data">备份与更新说明</a>。</li>
+      </ol>
+    </section>
+
+    <section class="page-section" aria-labelledby="model">
+      <h2 id="model">配置模型</h2>
+      <ol class="steps">
+        <li>以 DeepSeek 为例，在<a href="https://api-docs.deepseek.com/zh-cn/">DeepSeek 官方 API 文档</a>点「申请一个 API key」，登录平台创建并复制 Key。</li>
+        <li>打开「设置 → API 接入 → 聊天」，在「服务商」选择 DeepSeek，填入 API Key，选择可用的模型。使用其他服务商时，选择对应的预设并填写它的 Key。</li>
+        <li>保存设置。模型调用按你选择的服务商规则计费，分享截图或日志前请遮住 Key。</li>
+      </ol>
+    </section>
+
+    <section class="page-section" aria-labelledby="wechat-bridge">
+      <h2 id="wechat-bridge">接入微信</h2>
+      <ol class="steps">
+        <li>在同一台电脑登录要让鲸鲸使用的微信账号。微信和鲸鲸以同一级别的权限运行，通常双击正常打开两个程序即可。</li>
+        <li>在鲸鲸点右上角「启动」。打开左侧「微信桥接」，等账号列表出现后，点你要用的账号卡。只有一个账号也建议核对一下昵称。列表为空时点「刷新账号」，并确认微信已登录、主窗口已打开。</li>
+        <li>打开「状态」，确认内核已运行、桥接在线、微信账号已确认。回到「设置 → API 接入 → 聊天」，点「测试连通」。模型调用成功后，保持电脑解锁、微信主窗口可用，再测试微信回复。</li>
+      </ol>
+    </section>
+
+    <section class="page-section" aria-labelledby="first-reply">
+      <h2 id="first-reply">测试第一条回复</h2>
+      <ol class="steps">
+        <li><strong>先测私聊。</strong>用另一个微信号给机器人账号发一句「你好，能看到我吗？」。机器人账号收到消息并发出一条回复后，再测群聊。</li>
+        <li><strong>再测群聊。</strong>把两个号加入同一个测试群，用另一个号在输入框里输入 @，从微信弹出的成员列表里选中机器人账号，然后发一句「在吗？」。</li>
+        <li><strong>限制发言范围。</strong>如果你只想让它在测试会话回消息，打开「微信桥接 → 发言范围 · 黑白名单」，勾选测试私聊和测试群，再开启「仅允许白名单会话发言」。开启后，空白名单会暂停所有会话发言。需要暂停整个程序时，点右上角「停止」。</li>
+      </ol>
+    </section>
+
+    <section class="page-section" aria-labelledby="workbench-43">
+      <h2 id="workbench-43">4.3 功能设置</h2>
+      <p>下面按 4.3 的工作台布局说明。正式下载以<a href="../downloads/">下载中心</a>为准。较早版本的同类入口可能在同一页的其他位置。</p>
+
+      <h3 id="wechat-options">微信桥接与群聊</h3>
+      <ol class="steps">
+        <li><strong>账号。</strong>平常用「微信桥接」的账号卡切换。需要手动填写账号 ID 或调整双开守卫时，再展开「账号与图片兼容」。双开时，核对机器人用的是哪个号再开始测试。</li>
+        <li><strong>文字发送。</strong>「自动」优先尝试后台文字发送，能安全回退时才使用前台。微信找不到会话、文字一直发不出时，可在电脑解锁并打开微信主窗口后试「仅前台」。表情包、录制语音和发表朋友圈会切到微信前台；开启朋友圈发表后，页面会直接显示文字也使用前台发送。</li>
+        <li><strong>看图和编码。</strong>默认从本地图片缓存取图。配置了看图模型但取不到图时，可展开「账号与图片兼容」试「允许窗口截图（实验性）」，先留在测试会话观察效果。遇到后台文字乱码，再展开「后台发送兼容」检查编码。平时用自动，旧微信的 GBK 和新微信的 UTF-16 都是兼容选项。</li>
+        <li><strong>群聊回复和拍一拍。</strong>在「设置 → 高级模式 → 群聊」选择「被点名时回复」或「允许偶尔插话」。后者可调插话概率，例如 0.06 约为 6%。拍一拍在「微信桥接」单独启用，开启后再设置回话和回拍概率。</li>
+      </ol>
+
+      <h3 id="personas">人设和主人</h3>
+      <ol class="steps">
+        <li>在「人设」填写角色名字、性格、职业。希望群里能通过名字叫到它时，务必核对人设名字和微信里别人看到的昵称，或将常用叫法加到别名。</li>
+        <li>在「身份关系」搜索自己的微信联系人并点击对应结果，以账号 ID 绑定主人。她喊你什么属于称呼，可另填。</li>
+        <li>想补充说话风格时展开「自定义补充提示词」，写一句具体要求，例如「回复简短一点，遇到没把握的事情先问一句」。在「聊天篇幅」调整私聊和群聊的字数，再回测试会话验证。</li>
+      </ol>
+
+      <h3 id="stickers">表情包</h3>
+      <ol class="steps">
+        <li>打开「表情包」，勾选「启用表情包（实验性）」。点击「打开文件夹」，打开要使用的分类目录，将支持的图片或 GIF 放进去，返回启动器点「刷新」。</li>
+        <li>在表情包页下方，把测试会话设为「文件传输助手」，保持微信窗口可用，然后点「排队测试发送」。到微信里确认图片确实到了，再回测试私聊试「发个开心的表情包」。</li>
+      </ol>
+
+      <h3 id="voice-send">微信语音发送</h3>
+      <ol class="steps">
+        <li>打开「语音发送」并启用实验性开关。如果 Windows 中没有 VB-CABLE 设备，点击页面底部的「安装 VB-CABLE 官方驱动」，在驱动窗口点 <strong>Install Driver</strong>，按提示重启。</li>
+        <li>把微信的麦克风设为 <strong>CABLE Output</strong>，鲸鲸的播放输出选 <strong>CABLE Input</strong>。微信「设置 → 快捷键 → 发语音」和鲸鲸「微信录音快捷键」要设成同一组按键，教程以 <strong>Ctrl+Tab</strong> 为例。</li>
+        <li>在鲸鲸选语音厂商，点「打开当前厂商的 Key 页面」，创建并填写语音 Key。以 BreezeBlue 为例，可先用「中英双语版」和「大肥鱼（机灵版）」。聊天模型负责写回复，语音模型负责把回复读出来。</li>
+        <li>先测 API Key，再点「发送测试语音到文件传输助手」。等测试结束后，到文件传输助手点开听。能听到声音后，再调随机发送概率，或在测试私聊里说「发一条语音听听」。</li>
+      </ol>
+
+      <h3 id="moments">朋友圈</h3>
+      <ol class="steps">
+        <li><strong>先读缓存。</strong>在「朋友圈」点「读取最近 20 条」。想筛某条动态就输入正文关键词，想只看自己的动态就勾「只看自己」。读不到时，可先在微信打开朋友圈让本地缓存更新，再回来读。</li>
+        <li><strong>手动互动。</strong>在「读取本地缓存」填一个有辨识度的正文关键词，再展开「手动互动」，填写发布者在朋友圈里显示的准确昵称并选择动作。评论时填写正文，回复评论时再填写被回复人的昵称。点「执行所选互动」后，到微信里核对结果。状态未确认时先检查，避免重复操作。</li>
+        <li><strong>试发表。</strong>用测试号勾选「启用朋友圈发表（强制前台）」并保存，保持电脑解锁，点「立即发表一条」。这一步会真实发表，文案可能参考近期聊天，包含群聊、私聊与主人对话。</li>
+        <li><strong>设置定时和配图。</strong>测试成功后再勾选「定时自动发表」，填写间隔和每天上限并保存。初次可设为每天最多 1 条。想配图时打开开心、傲娇或炸毛图片目录，放入 PNG 或 JPG，再选「按情绪配一张图片」。</li>
+      </ol>
+
+      <h3 id="reminders">日记、提醒和主动搭话</h3>
+      <p>打开「主动与提醒」。先在人设里绑定主人。不同功能各有开关，建议先单独测试一项。日记可以先试写一篇，再决定是否每天自动写和是否发给主人。主动搭话可以先选「只找主人」，确认接收对象后再调整时间段和次数。</p>
+    </section>
+
+    <section class="page-section" aria-labelledby="troubleshooting">
+      <h2 id="troubleshooting">常见问题</h2>
+      <details><summary>微信账号没识别，或者桥接起不来</summary><p>先确认微信已在同一台电脑登录，微信和鲸鲸以同一级别权限运行。回到「微信桥接」检查账号选择和日志，再启动一次。</p></details>
+      <details><summary>桥接在运行，但鲸鲸没回复</summary><p>先从另一个微信号在测试群实际 @ 机器人账号，确认测试群在允许发言范围内。再看日志有没有收到这条消息，以及模型请求是否报错。鉴权报错时核对服务商与 Key，余额或限流报错时检查服务商账户。</p></details>
+      <details><summary>日志显示生成了回复，微信里没有消息</summary><p>确认电脑没有锁屏、微信窗口没有最小化，且桥接绑定的是测试群里的机器人账号。查看「微信桥接」日志里的发送结果。</p></details>
+      <p>还卡住时，打开「诊断 → 导出日志」，提交鲸鲸版本、微信版本和复现步骤。发送前检查日志及截图里的账号、Key 和聊天原文。<a href="${APP}/issues">去 GitHub 反馈</a></p>
+    </section>
+
+    <section class="page-section" aria-labelledby="phone-control">
+      <h2 id="phone-control">手机远程控制</h2>
+      <p>适用于包含手机控制台的鲸鲸版本，例如 4.2.0。使用普通权限启动微信和鲸鲸，电脑与手机要能加入同一个 Tailscale 网络。</p>
+      <ol class="steps">
+        <li>安装时保留「安装手机远程控制」。打开安装目录中的「手机远程控制」文件夹。如果希望让手机启动内核，在鲸鲸「状态」页展开「主机与远程控制」，勾选「允许手机启动内核」。</li>
+        <li>在电脑双击「1 - 下载或安装 Tailscale」。手机也安装 Tailscale，确认两台设备已连接到同一个网络。</li>
+        <li>双击「2 - 一键打开控制台」，记下配对 Key，保持窗口开启。再双击「3 - 一键复制手机访问地址」，按提示完成首次授权。</li>
+        <li>在手机浏览器打开复制的地址，输入配对 Key。能看到「主机」状态，就完成配对。配对 Key 只在自己的设备上使用。</li>
+      </ol>
+      <details><summary>手机打不开地址，或电脑显示离线</summary><p>检查手机的 Tailscale 已连接，并确认电脑在线且第 2 步窗口仍开着。遇到 DNS 错误时核对手机的 Tailscale DNS 设置。电脑睡眠或断网会让控制台离线，锁屏也会影响依赖截图的功能。</p></details>
+      <p><a href="${APP}/blob/main/tools/remote-console/README.md">查看手机控制的完整排障说明</a></p>
+    </section>
+
+    <section class="page-section" aria-labelledby="plugins">
+      <h2 id="plugins">安装插件</h2>
+      <p>在<a href="../plugins/">插件市场</a>查看插件用途、权限和最低客户端版本。然后在鲸鲸启动器的「插件市场」安装，也可以下载 ZIP 后选择「从本地安装」。根据插件卡片提示启用并配置。</p>
+      <p>完整系统权限的 JavaScript 插件需要单独授权。授权前核对作者和用途。</p>
+    </section>
+
+    <section class="page-section" aria-labelledby="data">
+      <h2 id="data">备份、更新与隐私</h2>
+      <p>更新前请退出启动器、内核和桥接，复制完整安装目录到另一处。至少保存完整 <code>data/</code>（包含记忆、<code>data/config.json</code>、<code>data/plugins/</code>）以及旧版根目录的 <code>config.json</code>（若存在）。常规更新可在启动器里点「检查更新」。备份可能包含聊天、记忆、配置和密钥，请仅保存在自己的设备上。</p>
+      <p>记忆保存在本机。调用配置好的云模型时，模型请求会发往对应服务商。详见<a href="${APP}/blob/main/docs/PRIVACY.md">鲸鲸隐私政策</a>。</p>
+    </section>
+    <section class="page-section" aria-labelledby="recovery">
+      <h2 id="recovery">从 4.2.1 升级到 4.3：更新与恢复</h2>
+      <p>以下流程适用于 4.3。请先核对下载中心的正式发布版本；开发中的版本不等于已发布版本。</p>
+      <ol>
+        <li><strong>更新前备份。</strong>退出鲸鲸及桥接，复制完整安装目录，并保留这份升级前的完整备份。不要只备份启动器 EXE，也不要让两个版本同时使用同一份数据。</li>
+        <li><strong>安装并首次启动。</strong>从启动器检查更新，或在<a href="../downloads/">下载中心</a>下载官方安装包并选择原安装目录。安装器保留用户数据，但首次启动会转换旧记忆，并扫描旧协议插件。</li>
+        <li><strong>等待记忆转换。</strong>首次启动会在内核和桥接启动前自动检查旧记忆，校验备份 <code>data/backups/memory-pre-v3-*.zip</code>，默认保留 30 天。它只覆盖记忆文件，不能替代完整备份，也不包含全部配置和插件。转换失败时会保留备份、原目录和提示信息并阻止启动，下次启动自动重试；不要直接删除数据或锁文件。</li>
+        <li><strong>确认插件更新。</strong>旧协议插件会先停用，再按相同 ID、相同作者寻找兼容的新协议包；旧包与设置先备份到 <code>data/backups/plugin-pre-protocol/</code>。兼容设置自动保留，不兼容设置保存在备份中并提示重新配置。更新后需在插件设置中重新确认权限。断网或没有新版时保持停用，在插件市场点刷新重试。</li>
+        <li><strong>检查实际使用。</strong>核对模型与微信配置、记忆数量和插件设置，测试一条私聊回复，确认正常后再继续使用；妥善保留升级前备份。</li>
+      </ol>
+      <h3>更新失败或需要手工恢复旧版</h3>
+      <ol>
+        <li>完全退出启动器、内核与桥接，把当前完整目录另存，保留升级后新增的数据与错误提示。</li>
+        <li>优先恢复升级前复制的整个安装目录；也可从<a href="../downloads/">官网下载历史安装包</a>安装到单独目录，再恢复与该版本配套的升级前完整数据和配置。</li>
+        <li>只启动恢复后的一个实例，核对配置、记忆与微信连接。不要将升级后的新记忆格式直接覆盖给旧程序，也不要混合新旧插件目录。</li>
+      </ol>
+      <p>只有记忆 ZIP 时，请先解压到独立临时目录核对内容；它不能还原完整安装环境。没有升级前完整备份时，保留当前数据并联系项目维护者，根据提示排查，避免反复覆盖。启动器不再提供历史版本入口，恢复说明和历史下载统一在官网维护。</p>
+    </section>
+  </article>`;
+}
+
 function searchFilters(label, placeholder, selects = '') {
   return `<div class="filter-bar" data-filters hidden><label class="search-field">${e(label)}<input type="search" placeholder="${e(placeholder)}" autocomplete="off"></label>${selects}</div><p class="filter-status" id="filter-status" role="status" aria-live="polite"></p>`;
 }
@@ -135,7 +278,7 @@ function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
   return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '最新正式版、完整更新记录与历史安装文件，都在这里。')
     + starPrompt()
-    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(latest.tag_name.replace(/^v/, ''))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol>${link(`${APP}#install-and-first-run`, '阅读安装指南')}</aside></div>`
+    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(latest.tag_name.replace(/^v/, ''))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
     + `<div class="archive-list">${releases.map(item => `<article class="archive-row" data-filter-item data-search="${e(item.tag_name + ' ' + releaseTitle(item))}" data-year="${date(item.published_at).slice(0, 4)}" data-kind="${item.prerelease ? 'preview' : 'stable'}"><div class="archive-version"><span class="timeline-dot"></span><strong>${e(item.tag_name)}</strong><span>${item.prerelease ? '预览版' : item.tag_name === latest.tag_name ? '最新正式版' : '正式版'}</span></div><div class="archive-description"><h3><a href="./${releaseSlug(item.tag_name)}/">${e(releaseTitle(item))}</a></h3><span>${item.assets?.length || 0} 个发行文件</span></div><time datetime="${date(item.published_at)}">${date(item.published_at)}</time><a class="text-link" href="./${releaseSlug(item.tag_name)}/" aria-label="查看 ${e(item.tag_name)} 下载页面">版本详情 <span aria-hidden="true">↗</span></a></article>`).join('')}</div><p class="empty-state" id="filter-empty" hidden>没有找到符合条件的版本，试试其他关键词。</p></section>`;
@@ -155,7 +298,7 @@ function releasePage(item, latest) {
   return `<a class="back-link" href="../">← 全部发行版本</a>`
     + starPrompt()
     + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
-    + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。回退前请备份配置与数据，并核对版本兼容性。</div>' : '')
+    + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
       <aside class="release-downloads info-panel"><p class="eyebrow">OFFICIAL RELEASE FILES</p><h2>下载 ${e(slug)}</h2><p>选择这个版本的官方发行文件。Windows 安装包通常以 <code>-setup.exe</code> 结尾。</p>
       <div class="asset-list">${assets.length ? assets.map(asset => `<article class="asset-row"><div><h3>${e(asset.name)}</h3><p>${size(asset.size)}</p>${/^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') ? `<p class="hash">SHA-256 <code>${e(asset.digest.slice(7))}</code></p>` : ''}</div>${link(asset.browser_download_url, '下载文件', 'button secondary')}</article>`).join('') : '<p class="empty-state">此版本未附带可下载文件，请查看原始发行页。</p>'}</div>
@@ -163,8 +306,8 @@ function releasePage(item, latest) {
       <nav class="note-toc" aria-label="更新说明目录"><h3>本页目录</h3>${renderedNotes.headings.map(heading => `<a href="#${heading.id}">${e(heading.title)}</a>`).join('')}</nav></aside></div>`;
 }
 
-function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : item.Kind === 'message' || item.Api === 3 ? 'message' : 'tool'; }
-const kinds = { persona: '人设预设', message: '消息插件', tool: '功能工具' };
+function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : 'plugin'; }
+const kinds = { persona: '人设预设', plugin: '插件' };
 
 function atLeastVersion(value, minimum) {
   const parts = String(value).replace(/^v/i, '').split('.');
@@ -183,19 +326,33 @@ function validatePlugins(plugins, commit) {
   return plugins.map(item => {
     if (!/^[a-z][a-z0-9-]{0,79}$/.test(item.Id) || ids.has(item.Id)) throw new Error('插件 ID 无效或重复');
     ids.add(item.Id);
-    if (!INDEXES.has(item.SourceIndex) || ![1, 2, 3, 4].includes(item.Api) || !item.Name || !item.Author
+    if (!INDEXES.has(item.SourceIndex) || ![1, 5].includes(item.Api) || !item.Name || !item.Author
       || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(item.Version) || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(item.MinAppVersion)
+      || (item.MaxAppVersion !== undefined && !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(item.MaxAppVersion))
       || !/^[a-f0-9]{64}$/i.test(item.Sha256)) throw new Error(`插件清单无效：${item.Id}`);
-    const expectedIndex = item.Kind === 'persona' ? 'index-personas.json' : item.Api === 4 ? 'index-v4.json' : item.Api === 3 ? 'index-v3.json' : item.Api === 2 ? 'index-v2.json' : 'index.json';
-    if (item.SourceIndex !== expectedIndex || (item.Api === 3 && item.Kind !== 'message')
-      || (item.Kind && !['tool', 'message', 'persona'].includes(item.Kind))
-      || (item.Kind === 'message' && ![3, 4].includes(item.Api))
-      || (item.Kind === 'persona' && item.Api !== 1)
-      || (item.Api === 4 && !['tool', 'message'].includes(item.Kind))) throw new Error(`插件类型与目录不符：${item.Id}`);
-    if ((item.Hooks && (!Array.isArray(item.Hooks) || item.Hooks.some(value => typeof value !== 'string')))
-      || (item.Permissions && (!Array.isArray(item.Permissions) || item.Permissions.some(value => typeof value !== 'string')))) throw new Error(`插件权限格式无效：${item.Id}`);
-    if (item.Api === 4 && !atLeastVersion(item.MinAppVersion, '4.1.2')) throw new Error(`JavaScript 插件最低客户端须为 4.1.2 或以上：${item.Id}`);
-    if (item.Api === 4 && !item.Permissions?.includes('system.full')) throw new Error(`JavaScript 插件须声明完整系统权限：${item.Id}`);
+    // 兼容上界和分段范围只做展示与核对，不参与下载校验；写错不如不写，所以格式和先后顺序都要挡。
+    if (item.MaxAppVersion !== undefined && !atLeastVersion(item.MaxAppVersion, item.MinAppVersion)) {
+      throw new Error(`插件兼容区间无效：${item.Id}`);
+    }
+    if (item.AppCompatibility !== undefined) {
+      const ranges = item.AppCompatibility;
+      if (!Array.isArray(ranges) || ranges.length < 1 || ranges.length > 2
+        || ranges.some(range => !range || ![1, 2].includes(range.appEpoch)
+          || !/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(range.minAppVersion)
+          || (range.maxAppVersion !== undefined && (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(range.maxAppVersion)
+            || !atLeastVersion(range.maxAppVersion, range.minAppVersion))))
+        || new Set(ranges.map(range => range.appEpoch)).size !== ranges.length) {
+        throw new Error(`插件兼容范围无效：${item.Id}`);
+      }
+    }
+    const persona = item.Kind === 'persona';
+    if (item.SourceIndex !== (persona ? 'index-personas.json' : 'index-v5.json')
+      || (item.Kind && !['plugin', 'persona'].includes(item.Kind))
+      || (persona && item.Api !== 1) || (!persona && (item.Api !== 5 || !item.Level || ![1, 2, 3, 4].includes(item.Level)))) {
+      throw new Error(`插件类型与目录不符：${item.Id}`);
+    }
+    if (item.Hooks || item.Permissions) throw new Error(`旧接口字段不能进入市场目录：${item.Id}`);
+    if (item.Level === 1 && !atLeastVersion(item.MinAppVersion, '4.3.0')) throw new Error(`插件最低客户端须为 4.3.0 或以上：${item.Id}`);
     const packageName = `${item.Id}-${item.Version}.zip`;
     const validDownloads = [`https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/${packageName}`, `https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/${commit}/packages/${packageName}`];
     if (!validDownloads.includes(item.Download)) throw new Error(`插件下载地址无效：${item.Id}`);
@@ -204,35 +361,47 @@ function validatePlugins(plugins, commit) {
 }
 
 function pluginCards(plugins, prefix = './') {
-  return `<div class="plugin-grid" data-motion-list>${plugins.map((item, index) => `<article class="plugin-card" data-filter-item data-order="${index}" data-name="${e(item.Name)}" data-author="${e(item.Author)}" data-kind="${pluginKind(item)}" data-search="${e([item.Name, item.Id, item.Author, item.Description].join(' '))}"><div class="card-top"><span class="plugin-emblem" aria-hidden="true">${pluginKind(item) === 'persona' ? 'P' : pluginKind(item) === 'message' ? 'M' : 'T'}<i></i></span><span class="tag">${kinds[pluginKind(item)]}</span><span class="plugin-api">API ${item.Api}</span></div><h${prefix === './' ? '2' : '3'}><a href="${prefix}${item.Id}/">${e(item.Name)}</a></h${prefix === './' ? '2' : '3'}><p class="plugin-id">${e(item.Id)}</p><p class="plugin-description">${e(item.Description)}</p><dl class="plugin-meta"><div><dt>作者</dt><dd>${e(item.Author)}</dd></div><div><dt>版本</dt><dd>${e(item.Version)}</dd></div><div><dt>最低客户端</dt><dd>${e(item.MinAppVersion)}</dd></div></dl><a class="text-link" href="${prefix}${item.Id}/">了解与下载 <span aria-hidden="true">↗</span></a></article>`).join('')}</div>`;
+  return `<div class="plugin-grid" data-motion-list>${plugins.map((item, index) => `<article class="plugin-card" data-filter-item data-order="${index}" data-name="${e(item.Name)}" data-author="${e(item.Author)}" data-kind="${pluginKind(item)}" data-search="${e([item.Name, item.Id, item.Author, item.Description].join(' '))}"><div class="card-top"><span class="plugin-emblem" aria-hidden="true">${pluginKind(item) === 'persona' ? 'P' : 'W'}<i></i></span><span class="tag">${kinds[pluginKind(item)]}</span><span class="plugin-api">等级 ${e(String(item.Level ?? "-"))}</span></div><h${prefix === './' ? '2' : '3'}><a href="${prefix}${item.Id}/">${e(item.Name)}</a></h${prefix === './' ? '2' : '3'}><p class="plugin-id">${e(item.Id)}</p><p class="plugin-description">${e(item.Description)}</p><dl class="plugin-meta"><div><dt>作者</dt><dd>${e(item.Author)}</dd></div><div><dt>版本</dt><dd>${e(item.Version)}</dd></div><div><dt>${item.MaxAppVersion ? '兼容客户端' : '最低客户端'}</dt><dd>${e(item.MaxAppVersion ? `${item.MinAppVersion} – ${item.MaxAppVersion}` : item.MinAppVersion)}</dd></div></dl><a class="text-link" href="${prefix}${item.Id}/">了解与下载 <span aria-hidden="true">↗</span></a></article>`).join('')}</div>`;
+}
+
+function pluginAuthorEntry() {
+  const prompt = "从 Banan1cee/whale-girl-plugins 的 scripts/skills/whale-plugin-author 安装鲸鲸插件作者 skill。\n先解析 main 的完整提交并记录，优先使用现有 skill-installer，不覆盖已有版本，不安装或启用任何插件。\n安装后用 $whale-plugin-author 帮我制作：【填写你的需求】。\n先明确制作范围，优先 0–3 级，必要能力确实不足才用 4 级；4 级仍不足时才定向调查源码，不擅自修改宿主。\n交付源码、构建方式、测试、安装 ZIP、权限说明和未验证事项，不自动真实发送或投稿。";
+  return `<section id="author-skill" class="page-section author-skill" aria-labelledby="author-skill-title">
+    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>把需求交给编码 AI，用官方 whale-plugin-author 从模板开始，完成构建、测试和打包。默认不需要下载鲸鲸宿主源码。</p>
+    <p>优先 0–3 级，必要能力不足才用 4 级；4 级仍不足，先列缺口再定向调查，不擅自修改宿主。</p>
+    <div class="inline-links">${link('https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
+    <div class="author-skill-start"><h3>复制提示词，填写你的需求。</h3><p>Skill 是编码 AI 的作者工具，不是安装到鲸鲸的插件。需支持文件和构建工具的编码 AI；不是给聊天机器人发消息。</p>
+    <details open><summary>安装与制作提示词</summary><pre id="author-skill-prompt">${e(prompt)}</pre></details>
+    <button type="button" class="button secondary" data-copy-prompt="author-skill-prompt" hidden>复制安装与制作提示词</button><p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
+    <p>只制作，不自动启用、真实发送或投稿。whale-plugin/1 需 4.3.0 及兼容客户端，正式发行以<a href="../downloads/">下载中心</a>为准。</p></div>
+  </section><script src="../author-skill.js" defer></script>`;
 }
 
 function pluginsPage(plugins, data) {
   const categories = [['', '全部插件'], ...Object.entries(kinds)];
   return intro('DISCOVER / COMMUNITY PLUGINS', '给鲸鲸，更多可能。', '人设、工具与消息扩展。找到适合自己的那一款，在桌面客户端中安装与管理。')
+    + pluginAuthorEntry()
     + `<div class="catalog-layout"><aside class="catalog-sidebar"><p class="eyebrow">EXPLORE</p><h2>插件市场 <span>${plugins.length}</span></h2><div class="category-choices">${categories.map(([key, label]) => `<button type="button" data-kind-choice="${key}" aria-pressed="${key === ''}"><span>${label}</span><span>${key ? plugins.filter(item => pluginKind(item) === key).length : plugins.length}</span></button>`).join('')}</div><div class="sidebar-note"><span class="live-dot"></span> 同一来源快照<p>版本、作者与下载包均可追溯；收录不等于安全保证。</p></div>${link(`${MARKET}/blob/main/README.md`, '提交你的插件')}</aside><section class="catalog-content" aria-label="插件目录">`
     + searchFilters('搜索插件', '名称、用途、作者或插件 ID', selectFilter('插件类型', 'kind', Object.entries(kinds)) + '<label>排序<select data-sort><option value="catalog">目录顺序</option><option value="name">名称 A–Z</option><option value="author">作者 A–Z</option></select></label>')
     + (plugins.length ? pluginCards(plugins) : '<p class="empty-state">暂时没有已收录插件，欢迎提交你的作品。</p>')
     + '<p class="empty-state" id="filter-empty" hidden>没有找到符合条件的插件，试试其他关键词或类型。</p></section></div>'
     + `<section class="page-section split-panel"><div><p class="eyebrow">HOW IT WORKS</p><h2>先看清，再安装。</h2><ol class="steps"><li>打开插件详情，核对功能、权限和所需客户端版本。</li><li>在鲸鲸桌面启动器的「插件市场」安装；也可下载 ZIP，选择「从本地安装」。</li><li>在插件卡片中启用，并在「设置」内配置和使用。安装不等于授权。</li></ol></div><div class="info-panel"><h3>你的创意，也可以在这里。</h3><p>人设 ZIP 可以直接分享，无需 GitHub 账号。公开投稿通过市场仓库提交；没有账号也可请协作者代交。</p>${link(`${MARKET}/blob/main/README.md`, '阅读投稿指南')}${link(`${MARKET}/pulls`, '前往市场仓库')}</div></section>`
-    + `<section class="page-section prose"><h2>收录不是安全保证。</h2><p>校验、模拟测试和 GitHub 签署不代表无毒保证，也不是现实实名认证。安装前请核对来源、权限与版本，备份数据并谨慎启用。</p><p>新安全门禁须先合并市场检测流程并设为必需检查后才生效，具体版本以 Actions 报告为准。客户端尚未自动验证 GitHub 签署证明或远程撤回名单。</p><p>API 3 Wasm 消息插件适用于 4.1.0 起的兼容客户端，不提供 Node.js、文件、网络或定时能力。JavaScript API 4 从 4.1.2 起支持，发布前仅供开发测试，以 GitHub Releases 为准；它不是沙箱，具有完整系统权限，实验总开关默认关闭，必须逐个确认后启用。更新后需要重新授权。</p><div class="inline-links">${link(`${MARKET}/tree/${data.sourceCommit}`, '查看本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}${link(`${APP}/blob/main/docs/插件JavaScriptApi4.md`, 'JavaScript 插件说明')}</div><p>目录同步时间：${date(data.fetchedAt)}</p></section>`;
+    + `<section class="page-section prose"><h2>收录不是安全保证。</h2><p>校验、模拟测试和 GitHub 签署不代表无毒保证，也不是现实实名认证。安装前请核对来源、权限与版本，备份数据并谨慎启用。</p><p>新安全门禁须先合并市场检测流程并设为必需检查后才生效，具体版本以 Actions 报告为准。客户端尚未自动验证 GitHub 签署证明或远程撤回名单。</p><p>API 3 Wasm 消息插件适用于 4.1.0 起的兼容客户端，不提供 Node.js、文件、网络或定时能力。JavaScript API 4 从 4.1.2 起支持，发布前仅供开发测试，以 GitHub Releases 为准；它不是沙箱，具有完整系统权限，实验总开关默认关闭，必须逐个确认后启用。更新后需要重新授权。</p><div class="inline-links">${link(`${MARKET}/tree/${data.sourceCommit}`, '查看本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}${link(`${APP}/blob/main/docs/插件协议.md`, '插件协议（whale-plugin/1）')}</div><p>目录同步时间：${date(data.fetchedAt)}</p></section>`;
 }
 
 function pluginDetail(item, data) {
   const kind = pluginKind(item);
-  const permissions = [...new Set([...(item.Permissions || []), ...(item.HostAction ? [item.HostAction] : [])])];
-  const descriptions = { 'chat.history': '读取最近 12 条会话消息', 'model.prompt': '读取与替换本轮系统提示词', 'chat.summary': '按次确认后，由宿主调用模型汇总选定日期的消息；云端模型会收到参与汇总的片段，可能产生费用', 'system.full': '完整系统权限，可访问文件、网络、系统命令、聊天、记忆及主程序全部 API；不是沙箱，只启用信任的代码' };
-  const activation = item.Api === 4 ? '打开「启用 JavaScript 插件（实验性）」总开关，再逐个确认完整系统权限并启用。总开关默认关闭；更新后需重新授权。'
-    : kind === 'persona' ? '启用后，在插件卡片「设置」预览人设，并确认应用。'
-    : kind === 'message' ? '启用时确认持续参与消息处理；停用即撤销授权，更新后需重新启用。'
-      : '启用后，点击同一张插件卡片的「设置」使用工具。';
+  const activation = kind === 'persona' ? '启用后，在插件卡片「设置」预览人设，并确认应用。'
+    : '启用时按等级确认授权；停用即撤销授权，更新后需重新启用。';
   const fields = [
     ['ID', item.Id], ['作者', item.Author], ['版本', item.Version], ['类型', kinds[kind]],
-    ['接口', `API ${item.Api}`], ['最低客户端', item.MinAppVersion], ['许可证', item.License || '目录未声明'],
+    ['等级', `${item.Level ?? '-'} 级`],
+    ['兼容客户端', item.MaxAppVersion ? `${item.MinAppVersion} – ${item.MaxAppVersion}` : `${item.MinAppVersion} 及以上`],
+    ['许可证', item.License || '目录未声明'],
   ];
   return '<a class="back-link" href="../">← 浏览全部插件</a>'
     + intro(kinds[kind], e(item.Name), e(item.Description))
-    + (item.Api === 4 ? `<div class="notice"><strong>JavaScript 插件不是沙箱。</strong>代码以当前系统用户权限执行，可访问文件、网络和主程序全部 API。只启用信任的作者；停用或卸载不能撤销已经完成的操作。${atLeastVersion(data.latest.tag_name, item.MinAppVersion) ? '' : '所需客户端功能尚未正式发布，当前仅供开发测试；以 GitHub Releases 实际版本为准。'}</div>` : '')
+    + (kind === 'plugin' && item.Level === 4 ? `<div class="notice"><strong>4 级插件拥有完整系统权限。</strong>只启用信任的作者；停用或卸载不能撤销已经完成的操作。${atLeastVersion(data.latest.tag_name, item.MinAppVersion) ? '' : '所需客户端功能尚未正式发布，当前仅供开发测试；以 GitHub Releases 实际版本为准。'}</div>` : '')
     + `<div class="detail-grid"><div>
       <section class="info-panel"><h2>安装与使用</h2><ol class="steps">
         <li>核对客户端构建支持此插件所需的 API 与权限；最低声明版本是 ${e(item.MinAppVersion)}${item.MaxAppVersion ? `，最高声明版本是 ${e(item.MaxAppVersion)}` : ''}。</li>
@@ -241,9 +410,9 @@ function pluginDetail(item, data) {
         <p class="notice">网页仅提供浏览和下载，不会连接你的本机程序。消息插件须核对具体客户端构建；开发版能力不等于旧客户端已支持。</p>
       </section>
       <section class="page-section"><h2>权限与数据</h2>
-        ${kind === 'message' ? '<p>启用后持续读取当前消息和上一条机器人回复，并可保存按插件、会话隔离的状态。</p>' : ''}
-        ${permissions.length ? `<ul>${permissions.map(permission => `<li><code>${e(permission)}</code>：${e(descriptions[permission] || '清单声明的附加权限，请阅读源码和客户端授权提示。')}</li>`).join('')}</ul>` : '<p>目录未声明附加权限。仍需核对插件类型和客户端提示，这不等于插件不处理任何数据。</p>'}
-        ${item.Hooks?.length ? `<h3>消息扩展点</h3><ul>${item.Hooks.map(hook => `<li><code>${e(hook)}</code></li>`).join('')}</ul>` : ''}
+        ${kind === 'plugin' ? `<p>${e(item.Level ?? '-')} 级插件：${{ 1: '手动整数工具', 2: '手动文本工具', 3: '回复草稿增强', 4: 'Node.js 完整系统权限' }[item.Level] || '按清单声明'}</p>` : ''}
+        ${item.DataAccess?.length ? `<h3>数据访问</h3><ul>${item.DataAccess.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
+        ${item.Calls?.length ? `<h3>宿主调用</h3><ul>${item.Calls.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
       </section>
       <section class="page-section"><h2>版本记录</h2><p>${e(item.Version)} · 当前目录收录版本</p>
         <p>当前展示市场收录的版本，更多源码与变更请查看市场仓库。</p>${link(`${MARKET}/commits/main/plugins/${item.Id}`, '源码与变更历史')}
@@ -346,12 +515,13 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   fs.writeFileSync(path.join(target, 'index.html'), withGitHub(home, data));
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, data.latest), 'downloads/');
+  write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
   write('support/transparency/', '打赏公示', '查看鲸鲸团队已核对发布的各渠道打赏记录。', tipsPage(tips, support), 'support/');
   write('team/', '团队成员与致谢', '认识鲸鲸背后的三位开发者与贡献者。', teamPage(team), 'team/');
-  const routes = ['', 'downloads/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
+  const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);
   fs.writeFileSync(path.join(target, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}sitemap.xml\n`);
   return { releases: releases.length, plugins: plugins.length, pages: routes.length };

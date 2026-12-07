@@ -13,7 +13,7 @@
   4. config.json 里 gateway.wechat.enabled = true（脚本会读 token）
 
 用法：
-  python examples/wechatauto_bridge.py
+  python bridge/__main__.py
 
 发送通道（按优先级，前一条失败才试下一条）：
   0. 零焦点通道  PostMessage 伪焦点 + GBK 字节 WM_CHAR + 点发送按钮
@@ -45,6 +45,7 @@ if _EXAMPLES_DIR not in sys.path:
     sys.path.insert(0, _EXAMPLES_DIR)
 from reminder_watch import start_reminder_watch
 import voice_reply
+import agent_diagnostics
 import voice_send_test
 from sticker_transport import guarded_send as guarded_sticker_send, read_enabled_config, resolve_target as resolve_sticker_target, result as sticker_result, WindowsDesktop, quarantined_input_value, account_evidence_allowed as sticker_account_evidence_ok, alias_match as sticker_alias_match, _is_blank as sticker_input_is_blank
 from config_values import as_bool as _as_bool, as_int as _as_int, as_float as _as_float, parse_bg_send as _parse_bg_send
@@ -101,6 +102,7 @@ GROUP_MAX_BATCH_WAIT_MS = 5000
 # 配置读取失败时仍使用这些安全默认值。
 KEYBOARD_FALLBACK = True
 BACKGROUND_SEND = True
+IMAGE_FETCH_MODE = 'clear'
 MOMENTS_FORCE_FOREGROUND = False
 ACCOUNT_GUARD = True
 WINDOW_HWND = 0
