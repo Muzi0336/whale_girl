@@ -235,9 +235,19 @@ test('Linux service 版本 sed 准确匹配 Environment= 行', () => {
   assert.match(service, new RegExp(`^Environment=WHALE_PACKAGE_VERSION=${pkg.version.replaceAll('.', '\\.')}$`, 'm'));
 });
 
-test('Linux service 不固定 XDG 覆盖，桌面入口保持可用', () => {
+test('Linux service 启动 headless supervisor 且不固定 XDG 覆盖', () => {
   const service = read('linux/whale-girl.service');
+  assert.match(service, /^Type=simple$/m);
   assert.match(service, /^Environment=WHALE_PACKAGE_VERSION=/m);
+  assert.match(service, /^WorkingDirectory=\/opt\/whale-girl$/m);
+  assert.match(service, /^ExecStart=\/opt\/whale-girl\/whale-girl-launcher --service$/m);
+  assert.match(service, /^KillMode=mixed$/m);
+  assert.match(service, /^TimeoutStopSec=20$/m);
+  assert.match(service, /^PassEnvironment=WHALE_CONFIG_HOME WHALE_DATA_HOME WHALE_PACKAGE_VERSION$/m);
+  assert.match(service, /^Restart=on-failure$/m);
+  assert.match(service, /^RestartSec=2$/m);
+  assert.match(service, /^WantedBy=default\.target$/m);
+  assert.doesNotMatch(service, /graphical-session\.target/);
   assert.doesNotMatch(service, /WHALE_CONFIG_HOME=/);
   assert.doesNotMatch(service, /WHALE_DATA_HOME=/);
   assert.match(read('linux/whale-girl.desktop'), /Exec=whale-girl/);

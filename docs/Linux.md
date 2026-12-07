@@ -33,9 +33,10 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
 
 可用 `WHALE_CONFIG_HOME`、`WHALE_DATA_HOME` 覆盖。
 
-deb 的 systemd unit 不再固定写入这两个变量；内核默认仍按 `HOME`/XDG 解析路径。
-如果启动器提供 `WHALE_*` 覆盖，默认和覆盖场景下的 service 环境传递仍需集成验证；
-在验证完成前不宣称自启可用。
+deb 的 systemd unit 不再固定写入这两个变量；默认仍按 `HOME`/XDG 解析路径。
+unit 现在启动本机 supervisor，在无 GUI 的用户登录下也能管理内核和微信桥。
+持久 `WHALE_*` 覆盖所需的 EnvironmentFile/drop-in 仍待实现和验证；不能以
+`systemctl enable` 成功作为功能验收，注销或重启后的覆盖稳定性尚未验收。
 
 ## 启停
 
@@ -48,7 +49,7 @@ systemctl --user stop whale-girl.service
 ```
 
 当前桌面入口调用 Rust launcher；Rust UI 完成后由其提供启动、停止和重启入口。
-deb 默认使用 systemd，AppImage 使用包内私有子进程。
+deb 默认通过 user service 启动 supervisor，AppImage 使用包内私有子进程。
 
 ## 微信桥认证
 

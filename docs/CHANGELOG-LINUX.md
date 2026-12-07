@@ -19,7 +19,8 @@
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
 - `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
-- systemd unit 不再固定 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME`；默认和覆盖场景下的 service 环境传递仍需集成验证，未完成前不宣称自启可用。
+- deb 用户服务改为启动本机 supervisor，在 headless 登录下托管内核和微信桥；退出时使用 mixed kill，并受 20 秒 stop timeout 限制。
+- 持久 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 覆盖所需的 EnvironmentFile/drop-in 尚未完成验证，不能宣称注销或重启后覆盖能稳定恢复。
 
 ### 其他
 
