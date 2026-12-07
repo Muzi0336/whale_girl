@@ -39,6 +39,10 @@
 仅输出权限错误、数据库数及通过 HMAC 的密钥数，不保存或显示密钥、不启动微信。
 返回 `memory_access_denied` 时扫描尚未执行；可在正常桌面终端运行相同命令，
 区分代理进程权限与桌面进程权限。命令不会调整系统安全设置或提升权限。
+扫描优先堆、匿名可写区，然后其他可写区和只读映射。诊断默认读取预算为 2048 MiB，
+可用 `--max-mib 4096` 显式增加（范围 64–8192）；按 4 MiB 块读取，不一次分配整个预算。
+`scanComplete` 仅表示已读取所有可读映射，不代表所有缓存格式或候选来源均已覆盖。
+`scan.candidateStrategy` 说明当前只验证十六进制和标记附近二进制候选。
 
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v

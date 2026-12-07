@@ -6,6 +6,23 @@ from bridge_linux.version_gate import ClientInfo
 
 
 class KeyProbeTests(unittest.TestCase):
+    def test_probe_passes_explicit_budget_and_reports_scan_coverage(self):
+        def scan(pid, account, **kwargs):
+            self.assertEqual(kwargs['max_bytes'], 2048 * 1024 * 1024)
+            kwargs['diagnostics'].update(scanComplete=False, budgetExhausted=True)
+            return {}
+        with mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
+             mock.patch.object(key_probe, '_wechat_pids', return_value=[123]), \
+             mock.patch.object(key_probe, 'find_accounts', return_value=[]), \
+             mock.patch.object(key_probe, 'select_account_for_process', return_value=object()), \
+             mock.patch.object(key_probe, 'db_page_map', return_value={'fixture.db': bytes(4096)}), \
+             mock.patch.object(key_probe.os, 'open', return_value=42), \
+             mock.patch.object(key_probe.os, 'close'), \
+             mock.patch.object(key_probe, 'scan_process_memory', side_effect=scan):
+            result = key_probe.probe(max_mib=2048)
+        self.assertEqual(result['reason'], 'scan_incomplete')
+        self.assertTrue(result['scan']['budgetExhausted'])
+
     def test_denied_memory_never_runs_scanner_or_logs_account(self):
         with mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
              mock.patch.object(key_probe, '_wechat_pids', return_value=[123]), \

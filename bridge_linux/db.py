@@ -173,12 +173,13 @@ def scan_buffer(buffer: bytes, pages: dict[str, bytes], verifier=verify_key) -> 
 
 def _readable_regions(pid: int) -> list[tuple[int, int]]:
     regions: list[tuple[int, int]] = []
+    ranked = []
     try:
         lines = Path(f"/proc/{pid}/maps").read_text("utf-8").splitlines()
     except OSError:
         return regions
     for line in lines:
-        fields = line.split()
+        fields = line.split(maxsplit=5)
         if len(fields) < 2 or "r" not in fields[1]:
             continue
         start_text, end_text = fields[0].split("-", 1)
@@ -187,8 +188,15 @@ def _readable_regions(pid: int) -> list[tuple[int, int]]:
         except ValueError:
             continue
         if end > start:
-            regions.append((start, end))
-    return regions
+            label = fields[5] if len(fields) > 5 else ''
+            writable = 'w' in fields[1]
+            priority = 0 if label == '[heap]' else (
+                1 if writable and (not label or label.startswith('[anon')) else (
+                    2 if writable else 3
+                )
+            )
+            ranked.append((priority, start, end))
+    return [(start, end) for _, start, end in sorted(ranked)]
 
 
 def _scan_memory_range(fd: int, start: int, length: int, pages: dict[str, bytes]) -> dict[str, bytes]:
@@ -217,7 +225,11 @@ def scan_process_memory(
     stats = diagnostics if diagnostics is not None else {}
     stats.update(bytesRead=0, regionsTotal=len(regions), regionsVisited=0,
                  readErrors=0, markerHits=0, hexCandidates=0,
-                 budgetExhausted=False, scanComplete=False)
+                 budgetExhausted=False, scanComplete=False,
+                 readableBytes=sum(end - start for start, end in regions),
+                 budgetBytes=remaining,
+                 regionOrder='heap-anonymous-writable-first',
+                 candidateStrategy='hex-and-marker-nearby-binary')
     mem_path = f"/proc/{pid}/mem"
     try:
         fd = os.open(mem_path, os.O_RDONLY)

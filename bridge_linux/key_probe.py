@@ -9,7 +9,9 @@ from .db import db_page_map, find_accounts, scan_process_memory
 from .version_gate import check_client_version
 
 
-def probe() -> dict:
+def probe(*, max_mib: int = 2048) -> dict:
+    if not 64 <= max_mib <= 8192:
+        raise ValueError('max_mib must be between 64 and 8192')
     client = check_client_version()
     pids = _wechat_pids()
     if len(pids) != 1:
@@ -27,7 +29,8 @@ def probe() -> dict:
         return {**result, "reason": "memory_access_denied", "errno": exc.errno}
     try:
         diagnostics = {}
-        keys = scan_process_memory(pids[0], account, diagnostics=diagnostics)
+        keys = scan_process_memory(pids[0], account, max_bytes=max_mib * 1024 * 1024,
+                                   diagnostics=diagnostics)
     except (OSError, RuntimeError):
         return {**result, "reason": "memory_scan_failed"}
     reason = "verified_keys_available" if keys else "no_verified_keys"
@@ -38,10 +41,17 @@ def probe() -> dict:
 
 
 def main() -> int:
+    import argparse
     import json
 
+    parser = argparse.ArgumentParser(description='只读检测 Linux 微信密钥可用性，不显示密钥')
+    parser.add_argument('--max-mib', type=int, default=2048,
+                        help='读取预算 MiB，默认 2048，范围 64–8192；内存按块读取')
+    args = parser.parse_args()
+    if not 64 <= args.max_mib <= 8192:
+        parser.error('--max-mib must be between 64 and 8192')
     try:
-        result = probe()
+        result = probe(max_mib=args.max_mib)
     except (RuntimeError, OSError, ValueError):
         result = {"ok": False, "reason": "probe_failed", "keysLogged": False}
     print(json.dumps(result, ensure_ascii=False))

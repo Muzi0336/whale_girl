@@ -131,6 +131,21 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_heap_and_anonymous_writable_maps_precede_file_images(self):
+        from bridge_linux import db
+        maps = '\n'.join([
+            '1000-9000 r-xp 00000000 08:01 1 /opt/wechat/wechat',
+            'a000-b000 rw-p 00000000 00:00 0',
+            'c000-e000 rw-p 00000000 00:00 0 [heap]',
+            'f000-10000 rw-p 00000000 08:01 1 /opt/wechat/wechat',
+            '11000-12000 ---p 00000000 00:00 0',
+        ])
+        with mock.patch.object(db.Path, 'read_text', return_value=maps):
+            self.assertEqual(db._readable_regions(123), [
+                (0xc000, 0xe000), (0xa000, 0xb000),
+                (0xf000, 0x10000), (0x1000, 0x9000),
+            ])
+
     def test_memory_region_tail_does_not_consume_budget_repeatedly(self):
         from bridge_linux import db
         stats = {}
