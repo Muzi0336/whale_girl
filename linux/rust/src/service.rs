@@ -21,7 +21,7 @@ const SIGKILL: c_int = 9;
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGINT: c_int = 2;
 const SIG_ERR: usize = usize::MAX;
-const DROPIN_DIR: &str = "systemd/user/whale-girl.service.d";
+const DROPIN_DIR: &str = "whale-girl.service.d";
 const DROPIN_NAME: &str = "90-whale-girl-paths.conf";
 const DROPIN_MARKER: &str = "# Managed by Whale Girl Linux launcher. Contains resolved paths only.";
 
@@ -468,9 +468,19 @@ impl ServiceController {
     }
 
     fn systemd_dropin_path(&self) -> Result<PathBuf, ServiceError> {
-        Ok(systemd_user_config_root(&self.environment)?
-            .join(DROPIN_DIR)
-            .join(DROPIN_NAME))
+        let output = self
+            .command(Path::new("systemd-analyze"))
+            .args(["--user", "unit-paths"])
+            .output()
+            .map_err(|error| ServiceError::new(format!("查询 systemd 用户配置根失败：{error}")))?;
+        if !output.status.success() {
+            return Err(ServiceError::new(systemd_error(&output.stderr)));
+        }
+        Ok(
+            parse_systemd_user_config_root(&String::from_utf8_lossy(&output.stdout))?
+                .join(DROPIN_DIR)
+                .join(DROPIN_NAME),
+        )
     }
 
     fn run_systemctl(&self, args: &[&str]) -> Result<(), ServiceError> {
@@ -864,19 +874,16 @@ fn default_whale_paths(env: &[(String, String)]) -> Result<(PathBuf, PathBuf), S
     ))
 }
 
-fn systemd_user_config_root(env: &[(String, String)]) -> Result<PathBuf, ServiceError> {
-    if let Some(value) = environment_value(env, "XDG_CONFIG_HOME") {
-        let path = PathBuf::from(value);
-        if !path.is_absolute() {
-            return Err(ServiceError::new(
-                "XDG_CONFIG_HOME 必须是绝对路径，拒绝写入不确定位置",
-            ));
+fn parse_systemd_user_config_root(output: &str) -> Result<PathBuf, ServiceError> {
+    for line in output.lines() {
+        let path = PathBuf::from(line.trim());
+        if path.is_absolute() && path.ends_with("systemd/user") {
+            return Ok(path);
         }
-        return Ok(path);
     }
-    let home = environment_value(env, "HOME")
-        .ok_or_else(|| ServiceError::new("缺少 HOME，无法定位 systemd --user 配置目录"))?;
-    Ok(PathBuf::from(home).join(".config"))
+    Err(ServiceError::new(
+        "systemd-analyze 未返回实际用户配置根，拒绝写入 drop-in",
+    ))
 }
 
 fn systemd_environment_assignment(key: &str, path: &Path) -> Result<String, ServiceError> {
@@ -1034,6 +1041,17 @@ mod tests {
         let mut permissions = fs::metadata(path).unwrap().permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(path, permissions).unwrap();
+    }
+
+    fn systemd_analyze_fixture(bin: &Path, config_root: &Path) {
+        fs::create_dir_all(bin).unwrap();
+        executable(
+            &bin.join("systemd-analyze"),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"{}\"\n",
+                config_root.join("systemd/user").display()
+            ),
+        );
     }
 
     fn write_core_fixture(paths: &Paths) -> PathBuf {
@@ -1318,18 +1336,31 @@ mod tests {
             data_home: root.join("custom data/鲸鲸"),
         };
         fs::create_dir_all(&paths.app_root).unwrap();
+        let bin = root.join("bin");
+        let manager_config = root.join("manager-xdg");
+        systemd_analyze_fixture(&bin, &manager_config);
         let env = vec![
+            (
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            ),
             (
                 "HOME".to_owned(),
                 root.join("home").to_string_lossy().into_owned(),
             ),
             (
                 "XDG_CONFIG_HOME".to_owned(),
-                root.join("xdg-config").to_string_lossy().into_owned(),
+                root.join("gui-xdg").to_string_lossy().into_owned(),
             ),
         ];
         let controller = controller_for_test(&paths, env, test_timings());
         let dropin = controller.systemd_dropin_path().unwrap();
+        assert_eq!(
+            dropin,
+            manager_config
+                .join("systemd/user/whale-girl.service.d")
+                .join(DROPIN_NAME)
+        );
 
         assert!(controller.persist_systemd_autostart_paths(true).unwrap());
         let content = fs::read_to_string(&dropin).unwrap();
@@ -1361,7 +1392,15 @@ mod tests {
             data_home: home.join(".local/share/whale-girl"),
         };
         fs::create_dir_all(&paths.app_root).unwrap();
-        let env = vec![("HOME".to_owned(), home.to_string_lossy().into_owned())];
+        let bin = root.join("bin");
+        systemd_analyze_fixture(&bin, &home.join(".config"));
+        let env = vec![
+            (
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            ),
+            ("HOME".to_owned(), home.to_string_lossy().into_owned()),
+        ];
         let controller = controller_for_test(&paths, env, test_timings());
         let dropin = controller.systemd_dropin_path().unwrap();
         assert!(!controller.persist_systemd_autostart_paths(true).unwrap());
@@ -1395,6 +1434,7 @@ mod tests {
                 "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"{order_value}\"\ncase \"$2\" in enable|restart) touch \"{ready_value}\" ;; esac\nexit 0\n"
             ),
         );
+        systemd_analyze_fixture(&bin, &root.join("xdg"));
         let health = HealthServer::start(&paths, None, 4242, ready);
         fs::write(
             paths.data_home.join("server-port.txt"),
