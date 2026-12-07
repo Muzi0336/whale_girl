@@ -161,7 +161,12 @@ test('SHA256 只增量维护本次当前版本产物并核对源/目标', () => 
 test('Linux 包保留运行资源、安装 feature-parity 且不伪造认证', () => {
   const script = read('linux/scripts/build-package.sh');
   assert.match(script, /cp -a "\$ROOT\/bridge_linux" "\$APP\/"/);
+  assert.match(script, /mkdir -p "\$APP\/linux\/scripts"/);
+  assert.ok(script.includes('cp "$ROOT/linux/scripts/plugin-manager.js" "$APP/linux/scripts/plugin-manager.js"'));
+  assert.doesNotMatch(script, /cp[^\n]*"\$ROOT\/linux\/scripts"\s/);
+  assert.doesNotMatch(script, /check-bridge-certification/);
   assert.match(script, /linux\/feature-parity\.json/);
+  assert.match(script, /linux\/scripts\/plugin-manager\.js/);
   assert.match(script, /"\$ROOT\/linux\/README\.md"/);
   assert.match(script, /assets config docs/);
   assert.match(script, /certification file must not be packaged/);
@@ -253,13 +258,37 @@ test('烟测解包到 build-* 并检查 Rust launcher、入口和关键资源', 
   assert.match(script, /verify_appimage_gtk_hook/);
   assert.ok(script.includes("grep -Eq 'source[[:space:]]+.*apprun-hooks.*linuxdeploy-plugin-gtk\\.sh'"));
   assert.match(script, /XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR GTK_PATH GDK_PIXBUF/);
-  assert.match(script, /xvfb-run -a timeout --kill-after=2s 8s/);
+  assert.match(script, /PROJECT_GUI_SMOKE_ROOT="\$ROOT\/\.tools\/gui-smoke"/);
+  assert.match(script, /candidate="\$\{WHALE_XVFB_RUN:-\}"/);
+  assert.ok(script.includes('candidate="$PROJECT_GUI_SMOKE_ROOT/bin/xvfb-run"'));
+  assert.ok(script.includes('command -v xvfb-run'));
+  assert.match(script, /"\$xvfb_run" -a timeout --kill-after=2s 8s/);
+  assert.match(script, /PATH="\$\{tool_path:\+\$tool_path:\}\/usr\/bin:\/bin"/);
+  assert.match(script, /PATH="\$package_root\/usr\/bin\$\{tool_path:\+:\$tool_path\}:\/usr\/bin:\/bin"/);
   assert.match(script, /WHALE_KERNEL_PORT=18788/);
   assert.match(script, /Gtk-CRITICAL/);
   assert.match(script, /LD_DEBUG=libs/);
   assert.match(script, /run_deb_gui_smoke/);
   assert.match(script, /run_appimage_gui_smoke/);
   assert.match(script, /calling init: \$package_root\/usr\/lib\/\$lib/);
+});
+
+test('plugin-manager 包内隔离 install/list/uninstall smoke 契约', () => {
+  const script = read('linux/scripts/build-package.sh');
+  assert.match(script, /run_plugin_manager_smoke\(\)/);
+  assert.match(script, /plugin-manager-\$label/);
+  assert.match(script, /createPluginManager\(\{ env: process\.env \}\)/);
+  assert.match(script, /operation: 'install'/);
+  assert.match(script, /operation: 'list'/);
+  assert.match(script, /operation: 'uninstall'/);
+  assert.match(script, /package-smoke/);
+  assert.match(script, /expected_prefix="\$package_root\/usr"/);
+  assert.match(script, /"\$python_cmd" -I -B -/);
+  assert.match(script, /zipfile\.__file__/);
+  assert.match(script, /run_plugin_manager_smoke "deb".*\/usr\/bin\/python3/);
+  assert.match(script, /run_plugin_manager_smoke "appimage".*"\$package_root\/usr\/bin\/python3"/);
+  assert.match(script, /tests directory leaked into package/);
+  assert.match(script, /cache or bytecode leaked into package/);
 });
 
 test('打包只从 .tools 调 Cargo，不复制工具链或 rust target', () => {

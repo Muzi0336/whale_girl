@@ -11,6 +11,7 @@ else
   OUT="$ROOT/download"
 fi
 TOOLS="$ROOT/installer/linux/tools"
+PROJECT_GUI_SMOKE_ROOT="$ROOT/.tools/gui-smoke"
 export PATH="$TOOLS:$PATH"
 
 while [[ $# -gt 0 ]]; do
@@ -145,6 +146,8 @@ chmod 0755 "$APP/whale-girl-launcher"
 cp "$ROOT/server.js" "$ROOT/package.json" "$ROOT/LICENSE" "$APP/"
 cp -a "$ROOT/src" "$ROOT/bridge" "$ROOT/assets" "$ROOT/config" "$ROOT/docs" "$APP/"
 cp -a "$ROOT/bridge_linux" "$APP/"
+mkdir -p "$APP/linux/scripts"
+cp "$ROOT/linux/scripts/plugin-manager.js" "$APP/linux/scripts/plugin-manager.js"
 cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/whale-girl" "$ROOT/linux/package.json" \
   "$ROOT/linux/feature-parity.json" "$ROOT/linux/README.md" "$APP/linux/"
 find "$APP" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
@@ -318,7 +321,8 @@ verify_common_payload() {
   local rel
   for rel in \
     server.js package.json LICENSE src bridge bridge_linux assets config docs \
-    whale-girl-launcher linux/whale_gtk linux/whale-girl linux/package.json linux/feature-parity.json linux/README.md; do
+    whale-girl-launcher linux/whale_gtk linux/whale-girl linux/package.json linux/scripts/plugin-manager.js \
+    linux/feature-parity.json linux/README.md; do
     [[ -e "$app_root/$rel" ]] || { echo "$label smoke: missing $rel" >&2; return 1; }
   done
   [[ -x "$app_root/runtime/node" ]] || { echo "$label smoke: node runtime is not executable" >&2; return 1; }
@@ -353,6 +357,7 @@ const file = process.argv[2];
 const value = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
 if (!Array.isArray(value.features) || value.features.length === 0) process.exit(1);
 NODE
+  "$app_root/runtime/node" -e 'require(process.argv[1]);' "$app_root/linux/scripts/plugin-manager.js"
 }
 
 verify_deb_depends() {
@@ -367,9 +372,140 @@ verify_deb_depends() {
   done
 }
 
+run_plugin_manager_smoke() {
+  local label="$1"
+  local package_root="$2"
+  local app_root="$3"
+  local python_cmd="$4"
+  local node_cmd="$5"
+  local smoke_root="$RUN_ROOT/smoke/plugin-manager-$label"
+  local home="$smoke_root/home"
+  local config="$smoke_root/config"
+  local data="$smoke_root/data"
+  local fixtures="$smoke_root/fixtures"
+  local tmp="$smoke_root/tmp"
+  local zip_path="$fixtures/package-smoke.zip"
+  local path_prefix expected_prefix
+  mkdir -p "$home" "$config" "$data" "$fixtures" "$tmp"
+  if [[ "$label" == "appimage" ]]; then
+    path_prefix="$package_root/usr/bin:$app_root/runtime:/usr/bin:/bin"
+    expected_prefix="$package_root/usr"
+  else
+    path_prefix="/usr/bin:/bin:$app_root/runtime"
+    expected_prefix=
+  fi
+  env -i PATH="$path_prefix" \
+    HOME="$home" \
+    XDG_CONFIG_HOME="$config" \
+    XDG_DATA_HOME="$data" \
+    WHALE_CONFIG_HOME="$config/whale-girl" \
+    WHALE_DATA_HOME="$data/whale-girl" \
+    TMPDIR="$tmp" \
+    PYTHONHOME="${expected_prefix:-}" \
+    PYTHONPATH="$app_root:$app_root/linux${expected_prefix:+:$expected_prefix/lib/python3/dist-packages}" \
+    LD_LIBRARY_PATH="${expected_prefix:+$expected_prefix/lib}" \
+    "$python_cmd" -I -B - "$zip_path" "$app_root/package.json" "$expected_prefix" <<'PY'
+import json
+import os
+import sys
+import zipfile
+
+zip_path, package_json, expected_prefix = sys.argv[1:4]
+if expected_prefix:
+    prefix = os.path.realpath(expected_prefix)
+    assert os.path.realpath(sys.prefix) == prefix
+    assert os.path.commonpath([os.path.realpath(zipfile.__file__), prefix]) == prefix
+with open(package_json, "r", encoding="utf-8") as handle:
+    package_version = json.load(handle)["version"]
+manifest = {
+    "format": "whale-plugin/1",
+    "level": 4,
+    "id": "package-smoke",
+    "name": "Package Smoke",
+    "author": "Package Smoke",
+    "version": "1.0.0",
+    "minAppVersion": package_version,
+    "description": "Package smoke fixture",
+    "entry": "plugin.js",
+    "runtime": "node-full",
+    "provides": {"tool.run@1": {"mode": "tool", "scope": "manual"}},
+    "calls": [],
+}
+with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+    for name, data in (
+        ("plugin.json", json.dumps(manifest, separators=(",", ":")).encode("utf-8")),
+        ("plugin.js", b"exports.providers = { 'tool.run@1': input => input };\n"),
+    ):
+        info = zipfile.ZipInfo(name)
+        info.external_attr = 0o600 << 16
+        archive.writestr(info, data)
+PY
+  env -i PATH="$path_prefix" \
+    HOME="$home" \
+    XDG_CONFIG_HOME="$config" \
+    XDG_DATA_HOME="$data" \
+    WHALE_CONFIG_HOME="$config/whale-girl" \
+    WHALE_DATA_HOME="$data/whale-girl" \
+    TMPDIR="$tmp" \
+    "$node_cmd" - "$app_root/linux/scripts/plugin-manager.js" "$zip_path" "$label" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const managerPath = process.argv[2];
+const zipPath = process.argv[3];
+const configFile = path.join(process.env.WHALE_CONFIG_HOME, 'config.json');
+fs.mkdirSync(path.dirname(configFile), { recursive: true });
+fs.writeFileSync(configFile, JSON.stringify({ features: { plugins: true } }));
+const { createPluginManager } = require(managerPath);
+const manager = createPluginManager({ env: process.env });
+const call = (name, request) => {
+  const response = manager.request(request);
+  if (!response.ok) {
+    console.error(`${name} failed: ${response.error.code}`);
+    process.exit(1);
+  }
+  return response.result;
+};
+const installed = call('install', { operation: 'install', zipPath });
+if (installed.id !== 'package-smoke' || installed.source !== 'local') process.exit(1);
+const listed = call('list', { operation: 'list' });
+if (!listed.pluginsEnabled || listed.plugins.length !== 1 || listed.plugins[0].id !== 'package-smoke') process.exit(1);
+const removed = call('uninstall', { operation: 'uninstall', id: 'package-smoke' });
+if (removed.removed !== true) process.exit(1);
+console.log(`plugin-manager ${process.argv[4]} smoke ok install=1 list=1 uninstall=1`);
+NODE
+  [[ ! -e "$app_root/tests" ]] || { echo "plugin-manager smoke: tests directory leaked into package" >&2; return 1; }
+  [[ -z "$(find "$app_root" \( -name __pycache__ -o -name .cache \) -print -quit)" ]] || {
+    echo "plugin-manager smoke: cache or bytecode leaked into package" >&2
+    return 1
+  }
+}
+
 verify_gui_smoke_tools() {
-  command -v xvfb-run >/dev/null 2>&1 || { echo "xvfb-run is required for GUI smoke" >&2; return 1; }
   command -v timeout >/dev/null 2>&1 || { echo "timeout is required for GUI smoke" >&2; return 1; }
+}
+
+resolve_gui_xvfb_run() {
+  local candidate="${WHALE_XVFB_RUN:-}"
+  if [[ -n "$candidate" ]]; then
+    [[ -x "$candidate" ]] || { echo "WHALE_XVFB_RUN is not executable: $candidate" >&2; return 1; }
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  candidate="$PROJECT_GUI_SMOKE_ROOT/bin/xvfb-run"
+  if [[ -x "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  candidate=$(command -v xvfb-run || true)
+  [[ -n "$candidate" ]] || { echo "xvfb-run is required for GUI smoke" >&2; return 1; }
+  printf '%s\n' "$candidate"
+}
+
+gui_smoke_tool_path() {
+  local root="$PROJECT_GUI_SMOKE_ROOT/root"
+  if [[ -d "$root/usr/bin" ]]; then
+    printf '%s:%s' "$root/usr/bin" "$root/usr/sbin"
+  fi
 }
 
 verify_appimage_gtk_hook() {
@@ -397,11 +533,13 @@ run_deb_gui_smoke() {
   local tmp="$smoke_root/tmp"
   local stdout_log="$smoke_root/stdout.log"
   local stderr_log="$smoke_root/stderr.log"
-  local code
+  local code xvfb_run tool_path
   verify_gui_smoke_tools
+  xvfb_run=$(resolve_gui_xvfb_run)
+  tool_path=$(gui_smoke_tool_path)
   mkdir -p "$home" "$config" "$data" "$runtime" "$tmp"
   set +e
-  env -i PATH=/usr/bin:/bin \
+  env -i PATH="${tool_path:+$tool_path:}/usr/bin:/bin" \
     HOME="$home" \
     XDG_CONFIG_HOME="$config" \
     XDG_DATA_HOME="$data" \
@@ -411,7 +549,7 @@ run_deb_gui_smoke() {
     TMPDIR="$tmp" \
     WHALE_KERNEL_PORT=18788 \
     WHALE_APP_ROOT="$app_root" \
-    xvfb-run -a timeout --kill-after=2s 8s "$package_root/usr/bin/whale-girl" >"$stdout_log" 2>"$stderr_log"
+    "$xvfb_run" -a timeout --kill-after=2s 8s "$package_root/usr/bin/whale-girl" >"$stdout_log" 2>"$stderr_log"
   code=$?
   set -e
   [[ $code -eq 124 ]] || { echo "deb GUI smoke: process exited before timeout (code $code)" >&2; return 1; }
@@ -428,11 +566,13 @@ run_appimage_gui_smoke() {
   local tmp="$smoke_root/tmp"
   local stdout_log="$smoke_root/stdout.log"
   local stderr_log="$smoke_root/stderr.log"
-  local code lib found
+  local code lib found xvfb_run tool_path
   verify_gui_smoke_tools
+  xvfb_run=$(resolve_gui_xvfb_run)
+  tool_path=$(gui_smoke_tool_path)
   mkdir -p "$home" "$config" "$data" "$runtime" "$tmp"
   set +e
-  env -i PATH="$package_root/usr/bin:/usr/bin:/bin" \
+  env -i PATH="$package_root/usr/bin${tool_path:+:$tool_path}:/usr/bin:/bin" \
     HOME="$home" \
     XDG_CONFIG_HOME="$config" \
     XDG_DATA_HOME="$data" \
@@ -442,7 +582,7 @@ run_appimage_gui_smoke() {
     TMPDIR="$tmp" \
     WHALE_KERNEL_PORT=18788 \
     LD_DEBUG=libs \
-    xvfb-run -a timeout --kill-after=2s 8s "$package_root/AppRun" >"$stdout_log" 2>"$stderr_log"
+    "$xvfb_run" -a timeout --kill-after=2s 8s "$package_root/AppRun" >"$stdout_log" 2>"$stderr_log"
   code=$?
   set -e
   [[ $code -eq 124 ]] || { echo "AppImage GUI smoke: process exited before timeout (code $code)" >&2; return 1; }
@@ -488,6 +628,7 @@ import bridge_linux.x11
 assert os.path.commonpath([app_root, os.path.realpath(bridge_linux.__file__)]) == app_root
 PY
   )
+  run_plugin_manager_smoke "deb" "$smoke_root" "$app_root" /usr/bin/python3 "$app_root/runtime/node"
   run_deb_gui_smoke "$smoke_root" "$app_root"
 }
 
@@ -567,6 +708,7 @@ assert inside(bridge_linux.__file__, app_root)
 assert inside(bridge_linux.atspi.__file__, app_root)
 PY
   )
+  run_plugin_manager_smoke "appimage" "$package_root" "$app_root" "$package_root/usr/bin/python3" "$app_root/runtime/node"
   run_appimage_gui_smoke "$package_root"
 }
 

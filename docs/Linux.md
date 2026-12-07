@@ -76,3 +76,10 @@ PYTHONPATH=linux python3 -B -m whale_gtk --self-check
 python3 -B -m unittest tests.test_linux_gtk tests.test_bridge_linux -v
 node --test tests/linux-packaging.test.js tests/platform-*.test.js
 ```
+
+本地 GUI smoke 优先使用仓库内 `.tools/gui-smoke/bin/xvfb-run`，其运行工具来自
+项目内解包的 `xvfb/xauth` 包，不安装到系统。该工具可用不代表最终 deb/AppImage
+GUI 验收已完成。
+
+Linux 包已纳入本地插件管理 helper，并准备隔离的 install/list/uninstall smoke；
+插件管理 UI、插件市场和最终包验收仍未完成。
