@@ -9,22 +9,27 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import shutil
 import sqlite3
 import struct
-import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from .paths import db_cache_root, secure_dir
+
 PAGE_SZ = 4096
 RESERVE_SZ = 80
 KDF_ITER = 256000
 MAX_MEMORY_SCAN_BYTES = 1024 * 1024 * 1024
 CIPHER_MARKER = b"com.Tencent.WCDB.Config.Cipher"
+WAL_HEADER_SZ = 32
+WAL_FRAME_SZ = 24 + PAGE_SZ
 
 
 def _pbkdf2(passwd: bytes, salt: bytes, iterations: int) -> bytes:
@@ -93,7 +98,8 @@ def db_page_map(account: Account) -> dict[str, bytes]:
     pages: dict[str, bytes] = {}
     for path in sorted(account.db_storage.rglob("*.db")):
         try:
-            page = path.read_bytes()[:PAGE_SZ]
+            with path.open("rb") as source:
+                page = source.read(PAGE_SZ)
         except OSError:
             continue
         if len(page) == PAGE_SZ:
@@ -194,12 +200,288 @@ def scan_process_memory(
     return found
 
 
-def decrypt_account(account: Account, keys: dict[str, bytes]) -> Path:
-    work = Path(tempfile.mkdtemp(prefix=f"whale-wechat-{account.account[:8]}-"))
+def account_workspace(account: Account, root: Path | str | None = None) -> Path:
+    base = secure_dir(Path(root) if root is not None else db_cache_root())
+    digest = hashlib.sha256(account.account.encode("utf-8")).hexdigest()[:20]
+    return secure_dir(base / digest)
+
+
+def _wal_state(path: Path) -> dict:
+    if not path.is_file():
+        return {"size": 0, "mtime_ns": 0, "salt": "", "frames": 0}
+    try:
+        stat = path.stat()
+        with path.open("rb") as source:
+            header = source.read(WAL_HEADER_SZ)
+    except OSError:
+        return {"size": 0, "mtime_ns": 0, "salt": "", "frames": 0}
+    frames = max(0, (int(stat.st_size) - WAL_HEADER_SZ) // WAL_FRAME_SZ)
+    return {
+        "size": int(stat.st_size),
+        "mtime_ns": int(stat.st_mtime_ns),
+        "salt": header[16:24].hex() if len(header) == WAL_HEADER_SZ else "",
+        "frames": frames,
+    }
+
+
+def _quick_check(path: Path) -> bool:
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            rows = conn.execute("PRAGMA quick_check").fetchall()
+        finally:
+            conn.close()
+        return bool(rows) and all(str(row[0]) == "ok" for row in rows)
+    except sqlite3.Error:
+        return False
+
+
+def _wal_checksum(data: bytes, salt1: int = 0, salt2: int = 0, big_endian: bool = False):
+    order = ">" if big_endian else "<"
+    for offset in range(0, len(data), 8):
+        left = struct.unpack(order + "I", data[offset:offset + 4])[0]
+        right = struct.unpack(order + "I", data[offset + 4:offset + 8])[0]
+        salt1 = (salt1 + left + salt2) & 0xFFFFFFFF
+        salt2 = (salt2 + right + salt1) & 0xFFFFFFFF
+    return salt1, salt2
+
+
+def _page_hmac_valid(page: bytes, page_no: int, key: bytes, db_salt: bytes) -> bool:
+    if len(page) != PAGE_SZ:
+        return False
+    salt = key[32:] if len(key) == 48 else db_salt
+    if len(salt) != 16:
+        return False
+    mac_salt = bytes(value ^ 0x3A for value in salt)
+    mac_key = _pbkdf2(key[:32], mac_salt, 2)
+    mac_data = page[16:PAGE_SZ - 64] if page_no == 1 else page[:PAGE_SZ - 64]
+    digest = hmac.new(mac_key, mac_data, hashlib.sha512)
+    digest.update(struct.pack("<I", page_no))
+    return hmac.compare_digest(digest.digest(), page[-64:])
+
+
+def _committed_wal_boundary(wal_path: Path, key: bytes, db_salt: bytes) -> int:
+    """Validate WAL checksums/pages and return the last committed frame index."""
+    stat = wal_path.stat()
+    frames = max(0, (int(stat.st_size) - WAL_HEADER_SZ) // WAL_FRAME_SZ)
+    if frames <= 0:
+        return -1
+    with wal_path.open("rb") as wal:
+        header = wal.read(WAL_HEADER_SZ)
+        if len(header) != WAL_HEADER_SZ:
+            return -1
+        magic = struct.unpack(">I", header[:4])[0]
+        if magic not in {0x377F0682, 0x377F0683}:
+            raise RuntimeError("unsupported WAL header")
+        big_endian = bool(magic & 1)
+        calculated = _wal_checksum(header[:24], big_endian=big_endian)
+        stored = struct.unpack(">II", header[24:32])
+        if calculated != stored:
+            raise RuntimeError("WAL header checksum failed")
+        salt = header[16:24]
+        checksum = stored
+        last_commit = -1
+        for index in range(frames):
+            frame_header = wal.read(24)
+            page = wal.read(PAGE_SZ)
+            if len(frame_header) < 24 or len(page) < PAGE_SZ or frame_header[8:16] != salt:
+                break
+            page_no = struct.unpack(">I", frame_header[:4])[0]
+            if page_no <= 0:
+                break
+            plain = decrypt_page(key, page, page_no)
+            if page_no == 1:
+                valid = len(key) == 48 and plain[16:18] == b"\x01\x01" or (
+                    len(key) != 48 and plain[:16] == b"SQLite format 3\x00"
+                )
+                if not valid:
+                    break
+            if not _page_hmac_valid(page, page_no, key, db_salt):
+                raise RuntimeError("WAL page authentication failed")
+            checksum = _wal_checksum(frame_header[:8] + plain, *checksum, big_endian=big_endian)
+            if checksum != struct.unpack(">II", frame_header[16:24]):
+                break
+            if int.from_bytes(frame_header[4:8], "big"):
+                last_commit = index
+        return last_commit
+
+
+def merge_wal(
+    destination: Path,
+    wal_path: Path,
+    key: bytes,
+    *,
+    from_frame: int = 0,
+    expected_salt: str = "",
+    db_salt: bytes = b"",
+) -> int:
+    """Apply encrypted WCDB WAL frames to a decrypted main-library copy."""
+    if not wal_path.is_file():
+        return 0
+    wal_size = wal_path.stat().st_size
+    if wal_size <= WAL_HEADER_SZ:
+        return 0
+    frame_count = (wal_size - WAL_HEADER_SZ) // WAL_FRAME_SZ
+    last_commit = _committed_wal_boundary(wal_path, key, db_salt)
+    if last_commit < 0:
+        return 0
+    max_page = 0
+    with destination.open("r+b") as target, wal_path.open("rb") as wal:
+        header = wal.read(WAL_HEADER_SZ)
+        salt = header[16:24]
+        if expected_salt and salt.hex() != str(expected_salt):
+            raise RuntimeError("WAL generation changed")
+        for index in range(max(0, int(from_frame)), min(frame_count, last_commit + 1)):
+            wal.seek(WAL_HEADER_SZ + index * WAL_FRAME_SZ)
+            frame_header = wal.read(24)
+            page = wal.read(PAGE_SZ)
+            if len(frame_header) < 24 or len(page) < PAGE_SZ:
+                break
+            if frame_header[8:16] != salt:
+                continue
+            page_no = struct.unpack(">I", frame_header[:4])[0]
+            if page_no <= 0:
+                continue
+            plain = decrypt_page(key, page, page_no)
+            if page_no == 1:
+                if len(key) == 48:
+                    if plain[16:18] != b"\x01\x01":
+                        continue
+                elif plain[:16] != b"SQLite format 3\x00":
+                    continue
+            target.seek((page_no - 1) * PAGE_SZ)
+            target.write(plain)
+            max_page = max(max_page, page_no)
+        target.flush()
+        size_pages = max(0, (destination.stat().st_size + PAGE_SZ - 1) // PAGE_SZ)
+        target.seek(0)
+        page1 = target.read(PAGE_SZ)
+        if len(page1) == PAGE_SZ:
+            header_pages = struct.unpack(">I", page1[28:32])[0]
+            pages = max(header_pages, max_page, size_pages)
+            if pages != header_pages:
+                target.seek(28)
+                target.write(struct.pack(">I", pages))
+    return last_commit + 1
+
+
+def refresh_database(source: Path, destination: Path, key: bytes) -> bool:
+    """Rebuild or incrementally merge one encrypted database and its WAL."""
+    if not source.is_file():
+        return False
+    source_stat = source.stat()
+    try:
+        with source.open("rb") as source_file:
+            db_salt = source_file.read(16)
+    except OSError:
+        return False
+    wal_path = source.with_name(source.name + "-wal")
+    wal = _wal_state(wal_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    stamp_path = destination.with_name(destination.name + ".stamp.json")
+    try:
+        stamp = json.loads(stamp_path.read_text("utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        stamp = {}
+
+    same_main = (
+        stamp.get("source_size") == int(source_stat.st_size)
+        and stamp.get("source_mtime_ns") == int(source_stat.st_mtime_ns)
+    )
+    same_generation = (
+        bool(wal.get("salt"))
+        and stamp.get("wal_salt") == wal.get("salt")
+        and int(stamp.get("wal_frames") or 0) <= int(wal.get("frames") or 0)
+    )
+    can_increment = (
+        destination.is_file()
+        and same_main
+        and same_generation
+        and int(wal.get("frames") or 0) >= int(stamp.get("applied_frames") or 0)
+    )
+    if can_increment and int(wal.get("frames") or 0) > int(stamp.get("applied_frames") or 0):
+        incremental = destination.with_name(
+            destination.name + f".{os.getpid()}.{time.time_ns()}.wal.tmp"
+        )
+        try:
+            shutil.copy2(destination, incremental)
+            committed = merge_wal(
+                incremental,
+                wal_path,
+                key,
+                from_frame=int(stamp.get("applied_frames") or 0),
+                expected_salt=str(stamp.get("wal_salt") or ""),
+                db_salt=db_salt,
+            )
+            if _quick_check(incremental):
+                os.replace(incremental, destination)
+                stamp.update({
+                    "wal_size": int(wal.get("size") or 0),
+                    "wal_mtime_ns": int(wal.get("mtime_ns") or 0),
+                    "wal_frames": int(wal.get("frames") or 0),
+                    "applied_frames": int(committed),
+                })
+                stamp_path.write_text(json.dumps(stamp, sort_keys=True), "utf-8")
+                return True
+        except (OSError, RuntimeError, sqlite3.Error):
+            pass
+        finally:
+            try:
+                incremental.unlink()
+            except OSError:
+                pass
+    if can_increment and same_main and int(wal.get("frames") or 0) == int(stamp.get("applied_frames") or 0):
+        return False
+
+    temporary = destination.with_name(
+        destination.name + f".{os.getpid()}.{time.time_ns()}.tmp"
+    )
+    try:
+        decrypt_database(source, temporary, key)
+        applied = merge_wal(
+            temporary,
+            wal_path,
+            key,
+            expected_salt=str(wal.get("salt") or ""),
+            db_salt=db_salt,
+        )
+        if not _quick_check(temporary):
+            raise RuntimeError("SQLCipher snapshot quick_check failed")
+        os.replace(temporary, destination)
+        stamp = {
+            "source_size": int(source_stat.st_size),
+            "source_mtime_ns": int(source_stat.st_mtime_ns),
+            "wal_size": int(wal.get("size") or 0),
+            "wal_mtime_ns": int(wal.get("mtime_ns") or 0),
+            "wal_salt": str(wal.get("salt") or ""),
+            "wal_frames": int(wal.get("frames") or 0),
+            "applied_frames": applied,
+        }
+        stamp_path.write_text(json.dumps(stamp, sort_keys=True), "utf-8")
+        return True
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def refresh_account(account: Account, keys: dict[str, bytes], workdir: Path) -> int:
+    changed = 0
     for rel, key in keys.items():
-        source = account.db_storage / rel
-        target = work / rel
-        decrypt_database(source, target, key)
+        if refresh_database(account.db_storage / rel, workdir / rel, key):
+            changed += 1
+    return changed
+
+
+def decrypt_account(
+    account: Account,
+    keys: dict[str, bytes],
+    *,
+    cache_root: Path | str | None = None,
+) -> Path:
+    work = account_workspace(account, cache_root)
+    refresh_account(account, keys, work)
     return work
 
 
@@ -218,7 +500,7 @@ def _friendly_text(content, mtype: str) -> str:
     return text or f"[{mtype}]"
 
 
-def read_sessions(workdir: Path, limit: int = 200) -> list[dict]:
+def read_sessions(workdir: Path, limit: int = 200, *, strict: bool = False) -> list[dict]:
     db = workdir / "session" / "session.db"
     if not db.is_file():
         return []
@@ -233,6 +515,8 @@ def read_sessions(workdir: Path, limit: int = 200) -> list[dict]:
             (max(1, int(limit)),),
         ).fetchall()
     except sqlite3.Error:
+        if strict:
+            raise
         return []
     finally:
         conn.close()
@@ -245,7 +529,13 @@ def read_sessions(workdir: Path, limit: int = 200) -> list[dict]:
     } for row in rows]
 
 
-def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
+def read_messages(
+    workdir: Path,
+    user: str,
+    limit: int = 100,
+    *,
+    strict: bool = False,
+) -> list[dict]:
     import re
     table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
     rows: list[dict] = []
@@ -271,7 +561,7 @@ def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
             selected = conn.execute(
                 "SELECT local_id, local_type, real_sender_id, create_time, "
                 "message_content, compress_content, sort_seq FROM " + table + " "
-                "ORDER BY sort_seq DESC, local_id DESC LIMIT ?",
+                "ORDER BY sort_seq DESC, local_id ASC LIMIT ?",
                 (max(1, int(limit)),),
             ).fetchall()
             for row in reversed(selected):
@@ -282,6 +572,7 @@ def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
                 sender_id = int(row["real_sender_id"] or 0)
                 rows.append({
                     "local_id": int(row["local_id"]),
+                    "msg_id": f"{user}:{db.name}:{int(row['local_id'])}",
                     "type": mtype,
                     "sender_id": sender_id,
                     "sender_username": names.get(sender_id, ""),
@@ -291,6 +582,8 @@ def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
                     "shard": db.name,
                 })
         except sqlite3.Error:
+            if strict:
+                raise
             continue
         finally:
             conn.close()
@@ -299,7 +592,8 @@ def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
 
 
 def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
-    first = source.read_bytes()[:PAGE_SZ]
+    with source.open("rb") as source_file:
+        first = source_file.read(PAGE_SZ)
     if not verify_key(key, first):
         raise RuntimeError("SQLCipher 密钥与数据库不匹配")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -316,19 +610,14 @@ def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
 
 
 def open_readonly_copy(source: Path, key: bytes) -> sqlite3.Connection:
-    work = Path(tempfile.mkdtemp(prefix="whale-wechat-linux-"))
+    digest = hashlib.sha256(str(source).encode("utf-8")).hexdigest()[:20]
+    work = secure_dir(db_cache_root() / "adhoc" / digest)
     target = work / source.name
-    decrypt_database(source, target, key)
+    refresh_database(source, target, key)
     conn = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def clean_copy(conn: sqlite3.Connection) -> None:
-    try:
-        filename = conn.execute("pragma database_list").fetchone()[2]
-    except Exception:
-        filename = ""
     conn.close()
-    if filename:
-        shutil.rmtree(Path(filename).parent, ignore_errors=True)

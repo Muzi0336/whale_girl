@@ -1,0 +1,69 @@
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+from bridge_linux import __main__ as cli
+from bridge_linux.atspi import SendResult
+from bridge_linux.version_gate import ClientInfo, VersionGateError
+
+
+class BridgeLinuxCliTests(unittest.TestCase):
+    def test_atspi_commands_cannot_bypass_version_gate(self):
+        with mock.patch.object(
+            cli,
+            "check_client_version",
+            side_effect=VersionGateError("wrong version"),
+        ), mock.patch.object(cli, "AtspiWechat") as atspi_type:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["--atspi-status", "--atspi-chat", "文件传输助手"])
+        self.assertEqual(code, 2)
+        atspi_type.assert_not_called()
+        self.assertFalse(json.loads(out.getvalue())["ok"])
+
+    def test_self_check_separates_version_from_bridge_ready(self):
+        info = ClientInfo(executable="/usr/bin/wechat", version="4.1.13.29")
+        with mock.patch.object(cli, "check_client_version", return_value=info), \
+             mock.patch.object(cli, "AtspiWechat") as atspi_type:
+            atspi_type.return_value.inspect.return_value = {
+                "ok": False,
+                "ready": False,
+                "reason": "application_missing",
+            }
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["--self-check"])
+        payload = json.loads(out.getvalue())
+        self.assertEqual(code, 3)
+        self.assertTrue(payload["versionSupported"])
+        self.assertFalse(payload["bridgeReady"])
+        self.assertFalse(payload["supported"])
+        self.assertEqual(payload["reason"], "application_missing")
+
+    def test_uncertain_send_is_not_reported_as_success(self):
+        info = ClientInfo(executable="/usr/bin/wechat", version="4.1.13.29")
+        with mock.patch.object(cli, "check_client_version", return_value=info), \
+             mock.patch.object(cli, "AtspiWechat") as atspi_type:
+            atspi_type.return_value.send_text.return_value = SendResult(
+                status="uncertain",
+                reason="composer_not_clear",
+                target="文件传输助手",
+            )
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = cli.main([
+                    "--atspi-send", "marker",
+                    "--atspi-chat", "文件传输助手",
+                    "--confirm-send",
+                    "--submit-method", "mouse",
+                ])
+        payload = json.loads(out.getvalue())
+        self.assertEqual(code, 3)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["status"], "uncertain")
+
+
+if __name__ == "__main__":
+    unittest.main()

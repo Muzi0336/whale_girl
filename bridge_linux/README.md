@@ -1,14 +1,20 @@
 # Linux 微信桥
 
-首版只面向 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。
+只面向 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。桥接不会启动、退出或重启
+微信；微信未登录、PID 变化或权限不足时直接报告并停止对应能力。
 
 ## 组成
 
 - `version_gate.py`：从 dpkg 读取微信版本，非目标版本直接拒绝。
-- `atspi.py`：通过 AT-SPI 定位微信输入框和发送按钮，文本发送不依赖屏幕坐标。
+- `atspi.py`：区分搜索框与当前聊天编辑框，用右侧消息区几何和同组操作栏确认主
+  聊天视图；发送前必须匹配会话标题、正文和控件几何。
 - `app_control.py`：拉起微信时强制开启 Qt accessibility，否则主窗口不会进入 AT-SPI 树。
-- `daemon.py`：常驻桥，轮询只读解密库中的文本消息，调用宿主 webhook，再把回复交给 AT-SPI。
-- `db.py`：只读 SQLCipher 解密工具，供认证后的消息接收路径使用。
+- `daemon.py`：常驻桥。读 localhost `server-port.txt`，带 token 和
+  `x-whale-bridge: 1` 调 webhook；首次启动只建立消息 baseline。
+- `db.py`：只读 SQLCipher/WAL 快照。主库变化时重建，仅 WAL 增长时增量合并；
+  增量结果先写临时副本并 `quick_check`，成功后才原子替换。
+- `paths.py`：XDG 数据/配置/运行时路径和 localhost 内核端口解析。
+- `x11.py`：按微信 PID/XID 验证窗口，并在 mouse 提交前验证前台和缩放坐标。
 - `__main__.py`：自检和文本发送命令。
 
 ## 安全边界
@@ -18,14 +24,28 @@
 - 不注入微信进程、不 ptrace、不远程线程，也不写 `/proc/<pid>/mem`。
 - 允许只读 `/proc/<pid>/mem`，仅用于扫描候选 SQLCipher 密钥并通过页 1 HMAC 验证；原始内存不落盘。
 - 默认只扫描 `com.Tencent.WCDB.Config.Cipher` 附近窗口；诊断时可显式设置 `WHALE_MEMORY_SCAN_FULL=1` 做全量扫描。
+- 解密快照写入 `WHALE_DATA_HOME` / XDG runtime 下 `0700` 目录，不使用 `/tmp`。
+- daemon 默认 `WHALE_LINUX_BRIDGE_SEND=0`，不会自动点击发送。只有显式设为 `1`
+  且 AT-SPI 结构、标题、草稿、前台窗口和缩放坐标全部通过时才进入发送。
+- AT-SPI 消息项没有可靠的发送者/方向元数据时只做诊断 baseline，不自动回帖。
 - 未生成 `linux/bridge-certification.json` 时，内核状态接口和 Linux 控制台都显示“未认证”，Stable 发布会被阻断。
 
 ## 本地自检
 
 ```bash
-python3 -B -m unittest tests.test_bridge_linux -v
-PYTHONPATH=linux python3 -B -m bridge_linux --self-check
-PYTHONPATH=linux python3 -B -m bridge_linux --launch
-PYTHONPATH=linux python3 -B -m bridge_linux --launch --memory-scan
-PYTHONPATH=linux python3 -B -m bridge_linux --daemon
+/usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
+python3 -B -m bridge_linux --self-check
+python3 -B -m bridge_linux --atspi-status --atspi-chat '文件传输助手'
+python3 -B -m bridge_linux --atspi-read-once --atspi-chat '文件传输助手'
+python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手'
+python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手' --resume-existing --submit-method mouse --confirm-send
+python3 -B -m bridge_linux --atspi-clear-exact '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手'
+WHALE_LINUX_BRIDGE_SEND=1 python3 -B -m bridge_linux --daemon
 ```
+
+发送命令只有显式 `--confirm-send` 才会真正提交；没有该参数只做预检。
+`--submit-method mouse` 还会先激活属于同一微信 PID 的 X11 窗口，重新读取目标、
+草稿和控件几何，按逻辑到物理坐标缩放后只点击一次。任何一项不一致都拒绝。
+
+多账号未配置 `wechat.account` 时，daemon 只接受 `/proc/<pid>/fd` 或
+`/proc/<pid>/maps` 能唯一证明的当前账号；不会按目录排序猜一个账号。

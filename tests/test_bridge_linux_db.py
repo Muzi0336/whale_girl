@@ -1,0 +1,234 @@
+import hashlib
+import hmac
+import os
+import sqlite3
+import struct
+import time
+import unittest
+from pathlib import Path
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from bridge_linux.db import (
+    PAGE_SZ,
+    RESERVE_SZ,
+    WAL_FRAME_SZ,
+    WAL_HEADER_SZ,
+    _quick_check,
+    db_page_map,
+    merge_wal,
+    read_messages,
+    refresh_database,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ARTIFACTS = ROOT / "artifacts" / "bridge-linux-tests"
+
+
+def artifact_dir(name):
+    path = ARTIFACTS / f"{name}-{time.time_ns()}"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def encrypt_page(key, page, page_no, salt):
+    page = page.ljust(PAGE_SZ, b"\x00")[:PAGE_SZ]
+    if page_no == 1:
+        header = salt
+        data = page[16:PAGE_SZ - RESERVE_SZ]
+    else:
+        header = page[:PAGE_SZ - RESERVE_SZ]
+        data = header
+    iv = os.urandom(16)
+    encryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
+    encrypted = encryptor.update(data) + encryptor.finalize()
+    mac_salt = bytes(value ^ 0x3A for value in salt)
+    mac_key = hashlib.pbkdf2_hmac("sha512", key, mac_salt, 2, dklen=32)
+    mac_data = encrypted + iv
+    digest = hmac.new(mac_key, mac_data, hashlib.sha512)
+    digest.update(struct.pack("<I", page_no))
+    ciphertext = encrypted + iv + digest.digest()
+    return salt + ciphertext if page_no == 1 else ciphertext
+
+
+def encrypt_database(source, destination, key, salt):
+    payload = Path(source).read_bytes()
+    output = bytearray()
+    pages = (len(payload) + PAGE_SZ - 1) // PAGE_SZ
+    for page_no in range(1, pages + 1):
+        page = payload[(page_no - 1) * PAGE_SZ: page_no * PAGE_SZ]
+        output.extend(encrypt_page(key, page, page_no, salt))
+    Path(destination).write_bytes(output)
+
+
+def encrypt_wal(source, destination, key, salt):
+    payload = Path(source).read_bytes()
+    header = bytearray(payload[:WAL_HEADER_SZ])
+    header[16:24] = salt[:8]
+    output = bytearray(header)
+    frames = (len(payload) - WAL_HEADER_SZ) // WAL_FRAME_SZ
+    for index in range(frames):
+        start = WAL_HEADER_SZ + index * WAL_FRAME_SZ
+        frame = bytearray(payload[start:start + WAL_FRAME_SZ])
+        page_no = struct.unpack(">I", frame[:4])[0]
+        frame[8:16] = salt[:8]
+        frame[24:] = encrypt_page(key, frame[24:], page_no, salt)
+        output.extend(frame)
+    Path(destination).write_bytes(output)
+
+
+def wal_checksum(data, left=0, right=0):
+    for offset in range(0, len(data), 8):
+        x = struct.unpack("<I", data[offset:offset + 4])[0]
+        y = struct.unpack("<I", data[offset + 4:offset + 8])[0]
+        left = (left + x + right) & 0xFFFFFFFF
+        right = (right + y + left) & 0xFFFFFFFF
+    return left, right
+
+
+def header_only_database():
+    page = bytearray(PAGE_SZ)
+    page[:16] = b"SQLite format 3\x00"
+    page[16:18] = struct.pack(">H", PAGE_SZ)
+    page[18] = page[19] = 1
+    page[20] = RESERVE_SZ
+    page[21], page[22], page[23] = 64, 32, 32
+    page[28:32] = struct.pack(">I", 1)
+    page[44:48] = struct.pack(">I", 4)
+    page[56:60] = struct.pack(">I", 1)
+    page[100] = 0x0D
+    page[105:107] = struct.pack(">H", PAGE_SZ - RESERVE_SZ)
+    return page
+
+
+def build_wal(pages, key, salt):
+    header = bytearray(WAL_HEADER_SZ)
+    header[:4] = struct.pack(">I", 0x377F0682)
+    header[4:8] = struct.pack(">I", 3007000)
+    header[8:12] = struct.pack(">I", PAGE_SZ)
+    header[12:16] = struct.pack(">I", 1)
+    header[16:24] = salt[:8]
+    header[24:32] = struct.pack(">II", *wal_checksum(header[:24]))
+    checksum = struct.unpack(">II", header[24:32])
+    output = bytearray(header)
+    for page_no, page, commit in pages:
+        plain = bytearray(page).ljust(PAGE_SZ, b"\x00")[:PAGE_SZ]
+        frame_header = bytearray(24)
+        frame_header[:4] = struct.pack(">I", page_no)
+        frame_header[4:8] = struct.pack(">I", commit)
+        frame_header[8:16] = salt[:8]
+        checksum = wal_checksum(frame_header[:8] + plain, *checksum)
+        frame_header[16:24] = struct.pack(">II", *checksum)
+        output.extend(frame_header)
+        output.extend(encrypt_page(key, plain, page_no, salt))
+    return bytes(output)
+
+
+class BridgeLinuxDbTests(unittest.TestCase):
+    def test_encrypted_wal_commit_overflow_and_uncommitted_tail(self):
+        work = artifact_dir("wal")
+        key = bytes(range(32))
+        salt = bytes(range(16))
+        destination = work / "decrypted.db"
+        destination.write_bytes(header_only_database())
+
+        overflow = bytearray(PAGE_SZ)
+        overflow[0] = 0
+        overflow[10:14] = b"ovfl"
+        committed = bytearray(PAGE_SZ)
+        committed[10:14] = b"done"
+        uncommitted = bytearray(PAGE_SZ)
+        uncommitted[10:14] = b"nope"
+        wal = build_wal([
+            (2, overflow, 0),
+            (3, committed, 3),
+            (4, uncommitted, 0),
+        ], key, salt)
+        wal_path = work / "fixture.db-wal"
+        wal_path.write_bytes(wal)
+        applied = merge_wal(
+            destination,
+            wal_path,
+            key,
+            expected_salt=salt[:8].hex(),
+            db_salt=salt,
+        )
+        self.assertEqual(applied, 2)
+        merged = destination.read_bytes()
+        self.assertEqual(merged[PAGE_SZ + 10:PAGE_SZ + 14], b"ovfl")
+        self.assertEqual(merged[2 * PAGE_SZ + 10:2 * PAGE_SZ + 14], b"done")
+        self.assertNotEqual(merged[3 * PAGE_SZ + 10:3 * PAGE_SZ + 14], b"nope")
+
+        damaged = bytearray(wal)
+        damaged[-10] ^= 0x01
+        wal_path.write_bytes(damaged)
+        with self.assertRaises(RuntimeError):
+            merge_wal(destination, wal_path, key, db_salt=salt)
+
+    def test_failed_refresh_keeps_previous_valid_snapshot(self):
+        work = artifact_dir("wal-preserve")
+        key = bytes(range(32))
+        salt = bytes(range(16))
+        plain = work / "plain.db"
+        plain.write_bytes(header_only_database())
+        encrypted = work / "source.db"
+        encrypt_database(plain, encrypted, key, salt)
+        destination = work / "decrypted.db"
+        self.assertTrue(refresh_database(encrypted, destination, key))
+        previous = destination.read_bytes()
+        self.assertTrue(_quick_check(destination))
+
+        invalid = bytearray(PAGE_SZ)
+        invalid[10:14] = b"bad!"
+        encrypted.with_name(encrypted.name + "-wal").write_bytes(
+            build_wal([(2, invalid, 1)], key, salt)
+        )
+        with self.assertRaises(RuntimeError):
+            refresh_database(encrypted, destination, key)
+        self.assertEqual(destination.read_bytes(), previous)
+        self.assertTrue(_quick_check(destination))
+
+    def test_db_page_map_reads_only_the_header_page(self):
+        work = artifact_dir("page-map")
+        account = work / "wxid_test"
+        storage = account / "db_storage"
+        storage.mkdir(parents=True)
+        database = storage / "message.db"
+        database.write_bytes(b"x" * (3 * PAGE_SZ))
+        from bridge_linux.db import Account
+
+        pages = db_page_map(Account(work, "wxid_test"))
+        self.assertEqual(pages["message.db"], b"x" * PAGE_SZ)
+
+    def test_cross_shard_local_ids_get_unique_message_ids(self):
+        work = artifact_dir("message-ids")
+        message_dir = work / "message"
+        message_dir.mkdir()
+        user = "peer@chatroom"
+        table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
+        for shard, sort_seq, content in (("message_0.db", 10, "a"), ("message_1.db", 11, "b")):
+            conn = sqlite3.connect(message_dir / shard)
+            try:
+                conn.execute("CREATE TABLE Name2Id(user_name TEXT)")
+                conn.execute("INSERT INTO Name2Id(user_name) VALUES ('sender')")
+                conn.execute(
+                    f"CREATE TABLE {table}(local_id INTEGER, local_type INTEGER, "
+                    "real_sender_id INTEGER, create_time INTEGER, message_content TEXT, "
+                    "compress_content TEXT, sort_seq INTEGER)"
+                )
+                conn.execute(
+                    f"INSERT INTO {table} VALUES (7, 1, 1, 100, ?, NULL, ?)",
+                    (content, sort_seq),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        rows = read_messages(work, user, limit=10)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(len({row["msg_id"] for row in rows}), 2)
+        self.assertTrue(all(row["shard"] in {"message_0.db", "message_1.db"} for row in rows))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,8 @@
 """Security policy for the Linux WeChat bridge.
 
-The Linux bridge may use AT-SPI and read database files. It must never read or
-write another process's memory, attach a debugger, inject code, or import the
-Windows UIA stack.
+The Linux bridge may use AT-SPI, read database files, and read ``/proc/<pid>/mem``
+for SQLCipher key discovery. It must never write process memory, attach a
+debugger, inject code, stop WeChat, or import the Windows UIA stack.
 """
 
 from __future__ import annotations
@@ -29,6 +29,9 @@ FORBIDDEN_CALLS = {
     "ptrace",
     "process_vm_readv",
     "process_vm_writev",
+    "kill",
+    "killpg",
+    "pkill",
 }
 
 

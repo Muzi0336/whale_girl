@@ -7,7 +7,6 @@ from unittest import mock
 from bridge_linux import version_gate
 from bridge_linux import app_control
 from bridge_linux.policy import assert_safe, scan_source
-from bridge_linux.atspi import find_wechat_nodes
 from bridge_linux.db import find_accounts, probable_key, scan_buffer
 
 
@@ -61,14 +60,6 @@ class BridgeLinuxTests(unittest.TestCase):
              mock.patch.object(version_gate, "_dpkg_version", return_value="4.1.14.1"):
             with self.assertRaises(version_gate.VersionGateError):
                 version_gate.check_client_version()
-
-    def test_atspi_node_search(self):
-        input_node = FakeNode(name="输入", role="entry", editable=True)
-        send = FakeNode(name="发送", role="push button", action=True)
-        app = FakeNode(children=[FakeNode(children=[input_node, send])])
-        nodes = find_wechat_nodes(app)
-        self.assertIs(nodes.input_node, input_node)
-        self.assertIs(nodes.send_button, send)
 
     def test_find_accounts(self):
         root = Path(tempfile.mkdtemp(prefix="whale-linux-db-"))
