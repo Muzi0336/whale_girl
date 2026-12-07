@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import struct
 from pathlib import Path
 
-from .db import PAGE_SZ, _page_hmac_valid, decrypt_database, merge_wal
+from .db import PAGE_SZ, _page_hmac_valid, decrypt_database, decrypt_page, merge_wal
 
 
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
@@ -18,6 +19,7 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
     result = {'ok': False, 'checked': 0, 'passed': 0, 'failures': [],
               'sessionRows': 0, 'filehelperRowsChecked': 0,
               'filehelperTextRows': 0, 'filehelperSendersResolved': 0,
+              'unusedZeroTailPages': 0,
               'plaintextFilesSaved': False, 'bodyLogged': False,
               'snapshotStorage': 'anonymous-memory'}
     if not hasattr(os, 'memfd_create'):
@@ -27,6 +29,7 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
         connection = None
         result['checked'] += 1
         reason = 'snapshot_failed'
+        page_number = None
         try:
             source = account.db_storage / relative
             wal = source.with_name(source.name + '-wal')
@@ -35,11 +38,21 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
                 raise ValueError('snapshot_limit')
             reason = 'page_authentication_failed'
             with source.open('rb') as handle:
-                salt = handle.read(16)
+                first = handle.read(PAGE_SZ)
+                salt = first[:16]
+                if not _page_hmac_valid(first, 1, key, salt):
+                    page_number = 1
+                    raise RuntimeError('authentication')
+                logical_pages = struct.unpack_from('>I', decrypt_page(key, first, 1), 28)[0]
                 handle.seek(0)
                 number = 1
                 while page := handle.read(PAGE_SZ):
+                    if logical_pages and number > logical_pages and len(page) == PAGE_SZ and not any(page):
+                        result['unusedZeroTailPages'] += 1
+                        number += 1
+                        continue
                     if len(page) != PAGE_SZ or not _page_hmac_valid(page, number, key, salt):
+                        page_number = number
                         raise RuntimeError('authentication')
                     number += 1
             descriptor = os.memfd_create('whale-db-verification', os.MFD_CLOEXEC)
@@ -84,8 +97,20 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
             result['passed'] += 1
         except ValueError:
             result['failures'].append({'database': relative, 'reason': 'snapshot_limit'})
-        except (OSError, RuntimeError, sqlite3.Error):
-            result['failures'].append({'database': relative, 'reason': reason})
+        except (OSError, RuntimeError, sqlite3.Error) as exc:
+            failure = {'database': relative, 'reason': reason}
+            if page_number is not None:
+                failure['pageNumber'] = page_number
+            if isinstance(exc, sqlite3.Error):
+                failure['sqliteErrorName'] = getattr(exc, 'sqlite_errorname', 'unknown')
+                detail = str(exc).casefold()
+                if 'no such tokenizer' in detail:
+                    failure['reason'] = 'fts_tokenizer_unavailable'
+                elif 'no such module' in detail:
+                    failure['reason'] = 'sqlite_module_unavailable'
+                elif 'unsafe use' in detail:
+                    failure['reason'] = 'sqlite_schema_restricted'
+            result['failures'].append(failure)
         finally:
             if connection is not None:
                 connection.close()

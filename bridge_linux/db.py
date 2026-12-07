@@ -480,6 +480,10 @@ def merge_wal(
         salt = header[16:24]
         if expected_salt and salt.hex() != str(expected_salt):
             raise RuntimeError("WAL generation changed")
+        wal.seek(WAL_HEADER_SZ + last_commit * WAL_FRAME_SZ + 4)
+        committed_pages = int.from_bytes(wal.read(4), 'big')
+        if committed_pages <= 0:
+            raise RuntimeError('WAL commit page count invalid')
         for index in range(max(0, int(from_frame)), min(frame_count, last_commit + 1)):
             wal.seek(WAL_HEADER_SZ + index * WAL_FRAME_SZ)
             frame_header = wal.read(24)
@@ -502,15 +506,15 @@ def merge_wal(
             target.write(plain)
             max_page = max(max_page, page_no)
         target.flush()
-        size_pages = max(0, (destination.stat().st_size + PAGE_SZ - 1) // PAGE_SZ)
         target.seek(0)
         page1 = target.read(PAGE_SZ)
         if len(page1) == PAGE_SZ:
             header_pages = struct.unpack(">I", page1[28:32])[0]
-            pages = max(header_pages, max_page, size_pages)
+            pages = committed_pages
             if pages != header_pages:
                 target.seek(28)
                 target.write(struct.pack(">I", pages))
+            target.truncate(pages * PAGE_SZ)
     return last_commit + 1
 
 
@@ -745,6 +749,7 @@ def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
         first = source_file.read(PAGE_SZ)
     if not verify_key(key, first):
         raise RuntimeError("SQLCipher 密钥与数据库不匹配")
+    logical_pages = struct.unpack_from('>I', decrypt_page(key, first, 1), 28)[0]
     destination.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as src, destination.open("wb") as dst:
         page_no = 1
@@ -754,7 +759,10 @@ def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
                 break
             if len(page) < PAGE_SZ:
                 page = page.ljust(PAGE_SZ, b"\x00")
-            dst.write(decrypt_page(key, page, page_no))
+            if logical_pages and page_no > logical_pages and not any(page):
+                dst.write(page)
+            else:
+                dst.write(decrypt_page(key, page, page_no))
             page_no += 1
 
 

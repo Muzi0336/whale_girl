@@ -132,6 +132,64 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_database_probe_accepts_unused_zero_tail_and_preserves_source(self):
+        from bridge_linux.database_probe import verify_databases
+        from bridge_linux.db import Account
+        work = artifact_dir('zero-preallocation')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        storage.mkdir(parents=True)
+        key, salt = os.urandom(32), os.urandom(16)
+        payload = encrypt_page(key, header_only_database(), 1, salt) + bytes(PAGE_SZ * 3)
+        source = storage / 'fixture.db'
+        source.write_bytes(payload)
+        result = verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(source.read_bytes(), payload)
+
+    def test_wal_commit_page_count_does_not_expand_to_preallocated_file_size(self):
+        work = artifact_dir('wal-preallocation')
+        key, salt = os.urandom(32), os.urandom(16)
+        destination = work / 'snapshot.db'
+        destination.write_bytes(header_only_database() + bytes(PAGE_SZ * 7))
+        wal = work / 'fixture.db-wal'
+        wal.write_bytes(build_wal([(1, header_only_database(), 1)], key, salt))
+        merge_wal(destination, wal, key, db_salt=salt)
+        self.assertEqual(destination.stat().st_size, PAGE_SZ)
+        self.assertEqual(struct.unpack_from('>I', destination.read_bytes(), 28)[0], 1)
+
+    def test_database_probe_does_not_skip_zero_page_inside_logical_database(self):
+        from bridge_linux.database_probe import verify_databases
+        from bridge_linux.db import Account
+        work = artifact_dir('zero-active-page')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        storage.mkdir(parents=True)
+        key, salt = os.urandom(32), os.urandom(16)
+        first = header_only_database()
+        struct.pack_into('>I', first, 28, 2)
+        (storage / 'fixture.db').write_bytes(encrypt_page(key, first, 1, salt) + bytes(PAGE_SZ))
+        result = verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['failures'][0]['pageNumber'], 2)
+
+    def test_database_probe_reports_missing_tokenizer_without_raw_error_text(self):
+        from bridge_linux import database_probe
+        from bridge_linux.db import Account
+        work = artifact_dir('fts-probe')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        storage.mkdir(parents=True)
+        key, salt = os.urandom(32), os.urandom(16)
+        (storage / 'fixture.db').write_bytes(encrypt_page(key, header_only_database(), 1, salt))
+        connection = mock.Mock()
+        def execute(sql):
+            if sql == 'PRAGMA quick_check':
+                raise sqlite3.OperationalError('no such tokenizer: private-fixture-name')
+            return mock.Mock()
+        connection.execute.side_effect = execute
+        with mock.patch.object(database_probe.sqlite3, 'connect', return_value=connection):
+            result = database_probe.verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
+        self.assertEqual(result['failures'][0]['reason'], 'fts_tokenizer_unavailable')
+        self.assertNotIn('private-fixture-name', str(result))
+
     def test_database_probe_verifies_encrypted_page_without_plaintext_files(self):
         from bridge_linux.database_probe import verify_databases
         from bridge_linux.db import Account
@@ -162,7 +220,7 @@ class BridgeLinuxDbTests(unittest.TestCase):
         (storage / 'fixture.db').write_bytes(first + second)
         result = verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
         self.assertFalse(result['ok'])
-        self.assertEqual(result['failures'], [{'database': 'fixture.db', 'reason': 'page_authentication_failed'}])
+        self.assertEqual(result['failures'], [{'database': 'fixture.db', 'reason': 'page_authentication_failed', 'pageNumber': 2}])
 
     def test_encoded_linux_config_key_passes_real_page_hmac(self):
         from bridge_linux.wcdb_config import ConfigProfile, CONFIG_MASK, scan_config_objects
@@ -361,7 +419,7 @@ class BridgeLinuxDbTests(unittest.TestCase):
         invalid = bytearray(PAGE_SZ)
         invalid[10:14] = b"bad!"
         encrypted.with_name(encrypted.name + "-wal").write_bytes(
-            build_wal([(2, invalid, 1)], key, salt)
+            build_wal([(2, invalid, 2)], key, salt)
         )
         with self.assertRaises(RuntimeError):
             refresh_database(encrypted, destination, key)
