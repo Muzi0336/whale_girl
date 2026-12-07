@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { ensureConfigFile, loadConfig, resolveRuntime, maskKey, projectRoot } = require('./src/infra/config');
+const { resolveRuntimePaths } = require('./src/infra/platform');
 const { createRuntime, VERSION } = require('./src/app');
 const { createRouter } = require('./src/http/routes');
 const { json } = require('./src/http/util');
@@ -56,9 +57,10 @@ function createHandler(runtime) {
 /* ------------------------------------------------------------------ */
 
 async function startServer({ root = projectRoot(), env = process.env, port, host } = {}) {
+  const runtimePaths = resolveRuntimePaths(root, env);
   // 与离线迁移共用同一把 data 目录排他锁：先拿到所有权，再 recoverRestore / 开 Store。
   // 这样「服务先起 / 迁移先跑」两个方向都靠原子锁排序，而不是读一下锁再各自开库。
-  const dataDir = path.join(root, 'data');
+  const dataDir = runtimePaths.dataDir;
   const lock = dataLock.acquire({ dataDir, purpose: 'server' });
   let lockReleased = false;
   const releaseLock = () => {
@@ -146,8 +148,8 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   });
   // 把实际端口写盘：桥接优先读这个文件，避免「手动 --port=8788 后桥接还连 8787」满屏积极拒绝
   try {
-    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'data', 'server-port.txt'), String(actualPort), 'utf8');
+    fs.mkdirSync(config.paths.dataDir, { recursive: true });
+    fs.writeFileSync(path.join(config.paths.dataDir, 'server-port.txt'), String(actualPort), 'utf8');
   } catch (err) {
     logger.warn('写 server-port.txt 失败（不影响服务）：' + err.message);
   }
@@ -272,7 +274,7 @@ async function main() {
     // 调试导出也会打开 Store；同样先拿所有权，避免和迁移/服务并发读写。
     let lock;
     try {
-      lock = dataLock.acquire({ dataDir: path.join(projectRoot(), 'data'), purpose: 'server' });
+      lock = dataLock.acquire({ dataDir: resolveRuntimePaths(projectRoot()).dataDir, purpose: 'server' });
       const rt = createRuntime({});
       try {
         console.log(JSON.stringify({ state: debugState(rt), sessions: debugSessions(rt) }, null, 2));

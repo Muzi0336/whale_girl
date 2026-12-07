@@ -20,7 +20,7 @@ on:
   push:
     branches: [main]
     tags:
-      - 'v*'
+      - 'windows-v*'
   # PR 也跑：合向 main 的 PR 必须证明「装得上、覆盖升级不丢数据」。
   # 这里不能加 paths 过滤：main 的必需检查「构建安装包」要求每个 PR 都有上报，
   # 被 paths 挡掉的工作流会让检查一直停在「预期检查」，PR 永远合不了。
@@ -130,16 +130,12 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           $pkg = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
-          $v = if ($env:REF_TYPE -eq 'tag') { $env:REF_NAME } else { $pkg }
-          $requestedJson = node scripts/version-policy.js $v
-          if ($LASTEXITCODE -ne 0) { throw '请求版本不合法' }
-          $requested = $requestedJson | ConvertFrom-Json
           $arguments = @($pkg)
-          if ($env:REF_TYPE -eq 'tag') { $arguments += @('--tag', $env:REF_NAME) }
-          $metaJson = node scripts/version-policy.js @arguments
+          $platformArgs = @('windows')
+          if ($env:REF_TYPE -eq 'tag') { $platformArgs += @('--tag', $env:REF_NAME) }
+          $metaJson = node scripts/platform-version.js @platformArgs
           if ($LASTEXITCODE -ne 0) { throw 'tag 与 package.json 不一致或版本无效' }
           $meta = $metaJson | ConvertFrom-Json
-          if ($requested.version -ne $meta.version) { throw '请求版本与package版本不一致' }
           "version=$($meta.version)" >> $env:GITHUB_ENV
           "version=$($meta.version)" >> $env:GITHUB_OUTPUT
           Write-Output "本次版本：$($meta.version)"
@@ -151,7 +147,7 @@ jobs:
         shell: pwsh
         run: |
           $pkg = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
-          node scripts/version-policy.js $pkg --tag "${{ github.ref_name }}"
+          node scripts/platform-version.js windows --tag "${{ github.ref_name }}"
           if ($LASTEXITCODE -ne 0) { throw 'tag 与 package.json 不一致' }
 
       - name: 构建前检查（缺文件早失败，别等到编译一半）
@@ -722,7 +718,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: whale-girl-setup-${{ steps.ver.outputs.version }}
+          name: whale-girl-setup-windows-${{ steps.ver.outputs.version }}
           path: |
             artifacts/setup/*.exe
             artifacts/setup/SHA256SUMS.txt
@@ -772,7 +768,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: whale-girl-release-${{ steps.ver.outputs.version }}
+          name: whale-girl-release-windows-${{ steps.ver.outputs.version }}
           path: |
             artifacts/setup/*.exe
             artifacts/setup/SHA256SUMS.txt

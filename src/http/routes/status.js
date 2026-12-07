@@ -22,7 +22,7 @@ module.exports = function register(router) {
     runtime.store.flush();
     const pending = [...runtime.store.chatStore.chats.values()].some(chat => chat.dirtyMeta || chat.dirtySummary);
     if (pending) return json(res, 503, { ok: false, error: '记忆尚未保存，已取消停止准备' });
-    memoryBackup.writeSnapshot(runtime.config.root, 'before-stop');
+    memoryBackup.writeSnapshot(runtime.config, 'before-stop');
     return json(res, 200, { ok: true });
   });
 };
