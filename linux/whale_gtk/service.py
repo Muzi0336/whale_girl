@@ -109,3 +109,51 @@ class ServiceController:
         if result.returncode != 0:
             raise RuntimeError(result.stderr.strip() or f"systemctl {action} 失败")
         return "已开启开机自启" if enabled else "已关闭开机自启"
+
+
+class BridgeController:
+    def __init__(self, paths: Paths):
+        self.paths = paths
+        self.process = None
+
+    def running(self) -> bool:
+        return bool(self.process and self.process.poll() is None)
+
+    def start(self) -> str:
+        if self.running():
+            return "微信桥已在运行"
+        python = self.paths.app_root / "runtime" / "python" / "python"
+        if not python.exists():
+            python = Path(shutil.which("python3") or "")
+        if not python.exists():
+            raise RuntimeError("找不到 Python 3")
+        self.paths.data_home.mkdir(parents=True, exist_ok=True)
+        log = (self.paths.data_home / "linux-bridge.log").open("ab")
+        env = core_environment(self.paths)
+        env["PYTHONPATH"] = f"{self.paths.app_root}:{self.paths.app_root / 'linux'}"
+        self.process = subprocess.Popen(
+            [str(python), "-B", "-m", "bridge_linux", "--daemon"],
+            cwd=self.paths.app_root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        time.sleep(0.8)
+        if self.process.poll() is not None:
+            raise RuntimeError("微信桥启动失败，请查看 linux-bridge.log")
+        return "微信桥已启动"
+
+    def stop(self) -> str:
+        if not self.running():
+            return "微信桥未运行"
+        try:
+            self.process.send_signal(signal.SIGTERM)
+            self.process.wait(timeout=8)
+        except Exception:
+            try:
+                os.killpg(self.process.pid, signal.SIGTERM)
+            except Exception:
+                pass
+        return "微信桥已停止"

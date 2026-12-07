@@ -10,6 +10,7 @@ from pathlib import Path
 from .app_control import launch_wechat
 from .atspi import AtspiWechat
 from .db import find_accounts, scan_process_memory
+from .daemon import run as run_daemon
 from .version_gate import VersionGateError, check_client_version
 
 
@@ -20,11 +21,14 @@ def main(argv=None) -> int:
     parser.add_argument("--memory-scan", action="store_true")
     parser.add_argument("--pid", type=int)
     parser.add_argument("--wait-seconds", type=float, default=8.0)
+    parser.add_argument("--daemon", action="store_true")
     parser.add_argument("--send", metavar="TEXT")
     parser.add_argument("--db-root", default=str(Path.home() / "文档" / "xwechat_files"))
     args = parser.parse_args(argv)
 
     try:
+        if args.daemon:
+            return run_daemon()
         client = check_client_version()
         accounts = find_accounts(Path(args.db_root))
         pid = launch_wechat(client.executable) if args.launch else args.pid

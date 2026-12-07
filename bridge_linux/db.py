@@ -194,6 +194,110 @@ def scan_process_memory(
     return found
 
 
+def decrypt_account(account: Account, keys: dict[str, bytes]) -> Path:
+    work = Path(tempfile.mkdtemp(prefix=f"whale-wechat-{account.account[:8]}-"))
+    for rel, key in keys.items():
+        source = account.db_storage / rel
+        target = work / rel
+        decrypt_database(source, target, key)
+    return work
+
+
+def _friendly_text(content, mtype: str) -> str:
+    if isinstance(content, bytes):
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError:
+            text = ""
+        if text:
+            if b"\x01\x00" in content:
+                text = text.split("\x01", 1)[0]
+            return text.strip() or f"[{mtype}]"
+        return f"[{mtype}]"
+    text = str(content or "").strip()
+    return text or f"[{mtype}]"
+
+
+def read_sessions(workdir: Path, limit: int = 200) -> list[dict]:
+    db = workdir / "session" / "session.db"
+    if not db.is_file():
+        return []
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT username, unread_count, summary, last_timestamp, "
+            "last_msg_sender, last_sender_display_name "
+            "FROM SessionTable WHERE is_hidden=0 "
+            "ORDER BY sort_timestamp DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    return [{
+        "username": row["username"],
+        "unread": int(row["unread_count"] or 0),
+        "summary": str(row["summary"] or ""),
+        "last_time": int(row["last_timestamp"] or 0),
+        "last_sender": str(row["last_sender_display_name"] or row["last_msg_sender"] or ""),
+    } for row in rows]
+
+
+def read_messages(workdir: Path, user: str, limit: int = 100) -> list[dict]:
+    import re
+    table = "Msg_" + hashlib.md5(user.encode("utf-8")).hexdigest()
+    rows: list[dict] = []
+    message_dir = workdir / "message"
+    if not message_dir.is_dir():
+        return rows
+    type_names = {1: "文本", 3: "图片", 34: "语音", 43: "视频", 47: "动画表情", 48: "位置", 49: "文件/链接/卡片", 10000: "系统消息", 11000: "动画表情"}
+    for db in sorted(message_dir.glob("message_*.db")):
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            ).fetchone()
+            if not exists:
+                continue
+            names = {}
+            try:
+                names = {int(r["rowid"]): str(r["user_name"] or "") for r in conn.execute("SELECT rowid, user_name FROM Name2Id")}
+            except sqlite3.Error:
+                pass
+            selected = conn.execute(
+                "SELECT local_id, local_type, real_sender_id, create_time, "
+                "message_content, compress_content, sort_seq FROM " + table + " "
+                "ORDER BY sort_seq DESC, local_id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+            for row in reversed(selected):
+                mtype = type_names.get(int(row["local_type"] or 0), str(row["local_type"] or ""))
+                content = _friendly_text(row["message_content"], mtype)
+                if content == f"[{mtype}]" and row["compress_content"]:
+                    content = _friendly_text(row["compress_content"], mtype)
+                sender_id = int(row["real_sender_id"] or 0)
+                rows.append({
+                    "local_id": int(row["local_id"]),
+                    "type": mtype,
+                    "sender_id": sender_id,
+                    "sender_username": names.get(sender_id, ""),
+                    "create_time": int(row["create_time"] or 0),
+                    "content": content,
+                    "sort_seq": int(row["sort_seq"] or 0),
+                    "shard": db.name,
+                })
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+    rows.sort(key=lambda item: (item["sort_seq"], item["local_id"]))
+    return rows[-max(1, int(limit)):]
+
+
 def decrypt_database(source: Path, destination: Path, key: bytes) -> None:
     first = source.read_bytes()[:PAGE_SZ]
     if not verify_key(key, first):
