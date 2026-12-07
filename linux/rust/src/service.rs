@@ -84,8 +84,8 @@ impl ProcessSpawner {
             .spawn(move || {
                 while let Ok(request) = receiver.recv() {
                     match request {
-                        SpawnRequest::Command { mut command, reply } => {
-                            let _ = reply.send(command.spawn());
+                        SpawnRequest::Command { command, reply } => {
+                            spawn_and_reply(command, reply);
                         }
                         SpawnRequest::Shutdown => break,
                     }
@@ -109,6 +109,20 @@ impl ProcessSpawner {
                 ServiceError::new(format!("等待进程 supervisor 返回启动结果失败：{error}"))
             })?
             .map_err(|error| ServiceError::new(format!("启动子进程失败：{error}")))
+    }
+}
+
+fn spawn_and_reply(mut command: Command, reply: mpsc::Sender<std::io::Result<Child>>) {
+    let result = command.spawn();
+    if let Err(send_error) = reply.send(result)
+        && let Ok(child) = send_error.0
+    {
+        let mut slot = Some(child);
+        let _ = force_terminate(&mut slot);
+        if let Some(mut child) = slot {
+            signal_child(&child, SIGKILL);
+            let _ = child.wait();
+        }
     }
 }
 
@@ -1472,6 +1486,25 @@ mod tests {
         false
     }
 
+    fn process_with_commandline_containing(marker: &str) -> bool {
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            if !name
+                .to_string_lossy()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+            {
+                return false;
+            }
+            fs::read(entry.path().join("cmdline"))
+                .ok()
+                .is_some_and(|raw| String::from_utf8_lossy(&raw).contains(marker))
+        })
+    }
+
     #[test]
     fn systemd_requires_opt_root_without_override() {
         let paths = temp_paths("systemd");
@@ -1841,6 +1874,34 @@ mod tests {
         drop(controller);
         assert!(wait_pid_gone(core));
         assert!(wait_pid_gone(bridge));
+    }
+
+    #[test]
+    fn disconnected_spawn_reply_reaps_the_already_started_child() {
+        let paths = temp_paths("spawn-reply-drop");
+        let pid_file = paths.data_home.join("orphan.pid");
+        let script = paths.app_root.join("long-running-child");
+        executable(
+            &script,
+            "#!/bin/sh\nprintf '%s\\n' \"$$\" > \"$PID_PATH\"\ntrap '' TERM\nwhile :; do sleep 1; done\n",
+        );
+        let mut command = Command::new(&script);
+        command
+            .env("PID_PATH", &pid_file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        configure_child(&mut command);
+        let (reply, response) = mpsc::channel();
+        drop(response);
+
+        spawn_and_reply(command, reply);
+
+        thread::sleep(Duration::from_millis(150));
+        assert!(
+            !process_with_commandline_containing(script.to_string_lossy().as_ref()),
+            "child spawned before a disconnected reply was not reaped"
+        );
     }
 
     #[test]
