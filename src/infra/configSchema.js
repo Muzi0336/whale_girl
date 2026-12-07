@@ -159,6 +159,7 @@ const FIELDS = {
   'wechat.keyboardFallback': { type: 'bool' },
   'wechat.whitelistOnly': { type: 'bool' },
   'wechat.accountGuard': { type: 'bool' },
+  'wechat.linuxSendEnabled': { type: 'bool' },
   'wechat.bgSend.enabled': { type: 'bool' },
   'wechat.bgSend.charGapMs': { type: 'int', min: 20, max: 80 },
   // 后台通道的固定等待（秒，见 bridge/bg_sender.py 的 TIMING）：默认值线上实测过，

@@ -72,4 +72,4 @@ node tests/plugin-agent-tools-fakehost.test.js
 
 ## 市场同步
 
-本宿主仓库的改动不会自动更新独立的[插件市场仓库](https://github.com/Banan1cee/whale-girl-plugins)。上线前，市场维护者需同步 `protocol.json` 及作者 Skill 的协议副本、更新市场 `validate.py` 与作者 CLI/Skill 的 manifest 校验和打包检测，并用样例校验 Wasm 信封、声明与目录生成。市场未同步前，不应将本地测试通过理解为可投稿或已上架。也要等包含新注册表的内核和启动器随支持版本发布；旧版本不识别新增字段和 provider。
+本宿主仓库的改动不会自动更新独立的[插件市场仓库](https://github.com/Muzi0336/WG-plugins)。上线前，市场维护者需同步 `protocol.json` 及作者 Skill 的协议副本、更新市场 `validate.py` 与作者 CLI/Skill 的 manifest 校验和打包检测，并用样例校验 Wasm 信封、声明与目录生成。市场未同步前，不应将本地测试通过理解为可投稿或已上架。也要等包含新注册表的内核和启动器随支持版本发布；旧版本不识别新增字段和 provider。
