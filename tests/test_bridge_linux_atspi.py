@@ -156,6 +156,18 @@ class BridgeLinuxAtspiTests(unittest.TestCase):
         client = AtspiWechat(desktop)
         self.assertEqual(client.find_application().get_name(), "wechat")
 
+    def test_filehelper_builtin_title_alias_is_accepted(self):
+        desktop, editor, _ = make_app()
+        editor.name = 'File Transfer'
+        self.assertEqual(AtspiWechat(desktop).nodes(TARGET).title, 'File Transfer')
+
+    def test_filehelper_alias_does_not_accept_other_contacts(self):
+        desktop, editor, _ = make_app()
+        editor.name = 'File Transfer private group'
+        with self.assertRaises(AtspiBridgeError) as caught:
+            AtspiWechat(desktop).nodes(TARGET)
+        self.assertEqual(caught.exception.code, 'target_mismatch')
+
     def test_visible_empty_message_list_is_allowed_for_send(self):
         desktop, _, _ = make_app()
         status = AtspiWechat(desktop).inspect(TARGET)

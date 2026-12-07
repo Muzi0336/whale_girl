@@ -18,6 +18,7 @@ SEND_NAMES = {"send", "发送"}
 CLICK_ACTION_NAMES = {"click", "press", "activate", "invoke", "default"}
 EDITABLE_ROLES = {"entry", "text", "document text", "paragraph"}
 MAX_TREE_DEPTH = 40
+FILEHELPER_TITLES = frozenset({'文件传输助手', 'file transfer', 'file transfer assistant'})
 
 
 class AtspiBridgeError(RuntimeError):
@@ -276,6 +277,16 @@ def _normalize_title(value: str) -> str:
     return " ".join(str(value or "").split()).casefold()
 
 
+def is_filehelper_title(value: str) -> bool:
+    return _normalize_title(value) in FILEHELPER_TITLES
+
+
+def chat_titles_match(actual: str, expected: str) -> bool:
+    return _normalize_title(actual) == _normalize_title(expected) or (
+        is_filehelper_title(actual) and is_filehelper_title(expected)
+    )
+
+
 def _candidate_message_list(
     nodes: list[NodeRef],
     editor_bounds: tuple[int, int, int, int],
@@ -364,7 +375,7 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
     ]
     wanted = _normalize_title(expected_chat)
     if wanted:
-        editors = [item for item in editors if _normalize_title(item.name) == wanted]
+        editors = [item for item in editors if chat_titles_match(item.name, expected_chat)]
 
     candidates: list[
         tuple[

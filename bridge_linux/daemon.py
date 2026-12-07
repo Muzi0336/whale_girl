@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .atspi import AtspiBridgeError, AtspiWechat
+from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .db import (
     Account,
     decrypt_account,
@@ -579,7 +579,7 @@ def run() -> int:
         atspi_owns_filehelper = (
             workdir is None
             and atspi_ready
-            and atspi_state.get("currentChat") == ATSPI_TEST_CHAT
+            and is_filehelper_title(atspi_state.get("currentChat", ""))
         )
         if atspi_owns_filehelper:
             try:
@@ -690,7 +690,7 @@ def run() -> int:
                         if record_decision == "blocked":
                             break
                         if record_decision == "send":
-                            if str(record.get("target") or "") != ATSPI_TEST_CHAT:
+                            if not is_filehelper_title(str(record.get("target") or "")):
                                 break
                             set_outbox_status(outbox, key, "sending")
                             write_outbox(outbox, outbox_path)
