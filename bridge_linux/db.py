@@ -150,6 +150,36 @@ def scan_hex_keys(buffer: bytes, pages: dict[str, bytes], verifier=verify_key) -
     return found
 
 
+def scan_salt_keys(buffer: bytes, pages: dict[str, bytes], diagnostics: dict) -> dict[str, bytes]:
+    """Test bounded raw-key windows adjacent to known encrypted-page salts."""
+    diagnostics.setdefault('saltHits', 0)
+    diagnostics.setdefault('saltCandidates', 0)
+    diagnostics.setdefault('saltCandidateLimitReached', False)
+    found = {}
+    for rel, page in pages.items():
+        salt = page[:16]
+        if len(page) < PAGE_SZ or len(set(salt)) < 8 or salt == b'SQLite format 3\x00':
+            continue
+        hit = buffer.find(salt)
+        while hit >= 0:
+            diagnostics['saltHits'] += 1
+            for offset in range(max(0, hit - 64), min(len(buffer) - 31, hit + 80)):
+                candidate = buffer[offset:offset + 32]
+                if not probable_key(candidate):
+                    continue
+                if diagnostics['saltCandidates'] >= 32768:
+                    diagnostics['saltCandidateLimitReached'] = True
+                    return found
+                diagnostics['saltCandidates'] += 1
+                if verify_key(candidate, page):
+                    found[rel] = candidate
+                    break
+            if rel in found:
+                break
+            hit = buffer.find(salt, hit + len(salt))
+    return found
+
+
 def scan_buffer(buffer: bytes, pages: dict[str, bytes], verifier=verify_key) -> dict[str, bytes]:
     found: dict[str, bytes] = {}
     if not pages:
@@ -189,6 +219,8 @@ def _readable_regions(pid: int) -> list[tuple[int, int]]:
             continue
         if end > start:
             label = fields[5] if len(fields) > 5 else ''
+            if label in {'[vvar]', '[vvar_vclock]'}:
+                continue
             writable = 'w' in fields[1]
             priority = 0 if label == '[heap]' else (
                 1 if writable and (not label or label.startswith('[anon')) else (
@@ -229,7 +261,10 @@ def scan_process_memory(
                  readableBytes=sum(end - start for start, end in regions),
                  budgetBytes=remaining,
                  regionOrder='heap-anonymous-writable-first',
-                 candidateStrategy='hex-and-marker-nearby-binary')
+                 candidateStrategy='hex-salt-nearby-and-marker-nearby-binary',
+                 excludedMappingKinds=['[vvar]', '[vvar_vclock]'],
+                 saltHits=0, saltCandidates=0, saltCandidateLimitReached=False,
+                 readErrorCodes={})
     mem_path = f"/proc/{pid}/mem"
     try:
         fd = os.open(mem_path, os.O_RDONLY)
@@ -248,8 +283,10 @@ def scan_process_memory(
                 length = min(end - cursor, chunk_size, remaining)
                 try:
                     chunk = os.pread(fd, length, cursor)
-                except OSError:
+                except OSError as exc:
                     stats['readErrors'] += 1
+                    code = str(exc.errno or 'unknown')
+                    stats['readErrorCodes'][code] = stats['readErrorCodes'].get(code, 0) + 1
                     break
                 if not chunk:
                     stats['readErrors'] += 1
@@ -259,6 +296,9 @@ def scan_process_memory(
                 stats['hexCandidates'] += sum(1 for _ in HEX_KEY_PATTERN.finditer(chunk))
                 unresolved = {rel: page for rel, page in pages.items() if rel not in found}
                 found.update(scan_hex_keys(chunk, unresolved))
+                unresolved = {rel: page for rel, page in pages.items() if rel not in found}
+                if not stats['saltCandidateLimitReached']:
+                    found.update(scan_salt_keys(chunk, unresolved, stats))
                 hit = chunk.find(CIPHER_MARKER)
                 while hit >= 0:
                     stats['markerHits'] += 1

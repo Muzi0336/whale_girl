@@ -36,6 +36,8 @@ def probe(*, max_mib: int = 2048) -> dict:
     reason = "verified_keys_available" if keys else "no_verified_keys"
     if not keys and not diagnostics.get('scanComplete'):
         reason = "scan_incomplete"
+    elif not keys and diagnostics.get('saltCandidateLimitReached'):
+        reason = "candidate_search_limited"
     return {**result, "ok": bool(keys), "verifiedKeyCount": len(keys),
             "reason": reason, "scan": diagnostics}
 

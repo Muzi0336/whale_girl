@@ -24,6 +24,7 @@ from bridge_linux.db import (
     scan_buffer,
     scan_hex_keys,
     scan_process_memory,
+    scan_salt_keys,
 )
 
 
@@ -131,6 +132,37 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_salt_nearby_binary_key_is_verified_without_alignment(self):
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        stats = {}
+        payload = b'odd' + key + salt + bytes(20)
+        self.assertEqual(scan_salt_keys(payload, {'message.db': page}, stats), {'message.db': key})
+        self.assertGreater(stats['saltHits'], 0)
+        self.assertGreater(stats['saltCandidates'], 0)
+
+    def test_salt_nearby_wrong_key_is_rejected(self):
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        self.assertEqual(scan_salt_keys(salt + os.urandom(64), {'message.db': page}, {}), {})
+
+    def test_salt_candidate_limit_is_explicit(self):
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        stats = {'saltCandidates': 32768}
+        self.assertEqual(scan_salt_keys(salt + key, {'message.db': page}, stats), {})
+        self.assertTrue(stats['saltCandidateLimitReached'])
+
+    def test_vvar_mappings_are_excluded_but_vdso_is_read(self):
+        from bridge_linux import db
+        maps = '\n'.join([
+            '1000-2000 r--p 00000000 00:00 0 [vvar]',
+            '2000-3000 r--p 00000000 00:00 0 [vvar_vclock]',
+            '3000-4000 r-xp 00000000 00:00 0 [vdso]',
+        ])
+        with mock.patch.object(db.Path, 'read_text', return_value=maps):
+            self.assertEqual(db._readable_regions(123), [(0x3000, 0x4000)])
+
     def test_heap_and_anonymous_writable_maps_precede_file_images(self):
         from bridge_linux import db
         maps = '\n'.join([

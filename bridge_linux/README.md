@@ -42,7 +42,9 @@
 扫描优先堆、匿名可写区，然后其他可写区和只读映射。诊断默认读取预算为 2048 MiB，
 可用 `--max-mib 4096` 显式增加（范围 64–8192）；按 4 MiB 块读取，不一次分配整个预算。
 `scanComplete` 仅表示已读取所有可读映射，不代表所有缓存格式或候选来源均已覆盖。
-`scan.candidateStrategy` 说明当前只验证十六进制和标记附近二进制候选。
+`scan.candidateStrategy` 说明当前验证十六进制、已知数据库盐附近及标记附近二进制候选。
+盐附近候选逐字节检查，累计最多验证 32768 个；达到上限明确报告，不将形状匹配当作密钥。
+`[vvar]` / `[vvar_vclock]` 特殊内核数据映射不参与扫描；其他读失败按 errno 汇总。
 
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
