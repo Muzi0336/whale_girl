@@ -907,14 +907,11 @@ fn systemd_user_config_root(env: &[(String, String)]) -> Result<PathBuf, Service
 fn parse_show_environment(output: &str) -> Result<Vec<(String, String)>, ServiceError> {
     let mut values = Vec::new();
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
-        let (key, raw) = line
-            .split_once('=')
-            .ok_or_else(|| ServiceError::new("systemctl --user show-environment 返回了无效行"))?;
-        if !key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return Err(ServiceError::new("systemd manager 环境变量名无效"));
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        if !matches!(key, "HOME" | "XDG_CONFIG_HOME") {
+            continue;
         }
         values.push((key.to_owned(), decode_show_environment_value(raw)?));
     }
@@ -1631,8 +1628,7 @@ mod tests {
 
     #[test]
     fn manager_environment_decodes_ansi_c_paths_for_the_actual_config_root() {
-        let output =
-            "HOME=$'/tmp/home space\\'quote'\nXDG_CONFIG_HOME=$'/tmp/config space/percent%'\n";
+        let output = "HOME=$'/tmp/home space\\'quote'\nXDG_CONFIG_HOME=$'/tmp/config space/percent%'\nBASH_FUNC_example%%=() { :; }\nignored-line\n";
         let env = parse_show_environment(output).unwrap();
         assert_eq!(
             environment_value(&env, "HOME"),
