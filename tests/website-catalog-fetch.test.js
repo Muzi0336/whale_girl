@@ -20,7 +20,7 @@ function mockFetch(t, { v5Status = 200, v5 } = {}) {
     else if (route.endsWith('/commits/main')) data = { sha: 'a'.repeat(40) };
     else if (route.endsWith('/releases/latest')) data = { tag_name: 'v4.2.2', name: 'v4.2.2', published_at: '2026-11-30T00:00:00Z', assets: [] };
     else if (route.endsWith('/releases')) data = [];
-    else data = { stargazers_count: 1 };
+    else throw new Error(`unexpected fetch: ${url}`);
     return { ok: status === 200, status, json: async () => data };
   };
 }
@@ -32,7 +32,7 @@ const entry = () => ({
     provides: { 'tool.run@1': { mode: 'tool', scope: 'manual' } }, calls: [],
   },
   package: {
-    download: 'https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/example-tool-1.0.0.zip',
+    download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/example-tool-1.0.0.zip',
     sha256: 'b'.repeat(64),
   },
 });

@@ -6,7 +6,7 @@ const { render } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
 const APP = 'https://github.com/Banan1cee/whale_girl';
-const MARKET = 'https://github.com/Banan1cee/whale-girl-plugins';
+const MARKET = 'https://github.com/Muzi0336/WG-plugins';
 const ORIGIN = 'https://bot.zyyc.cc/';
 const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
@@ -14,17 +14,6 @@ const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp
 const date = value => dateFormat.format(new Date(value));
 const link = (href, text, className = 'text-link') => `<a class="${className}" href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(text)} <span aria-hidden="true">↗</span></a>`;
 const isRelease = item => item && !item.draft && item.tag_name && item.published_at && Number.isFinite(Date.parse(item.published_at));
-
-function starPrompt() {
-  return `<div class="star-prompt"><div><strong>喜欢鲸鲸的话，送我们一颗小星星吧 ✦</strong><p>在 GitHub 点亮 Star，就是对开源创作的一份鼓励。免费使用，无需 Star 也能下载。</p></div>${link(APP, '去 GitHub 点个 Star', 'button secondary')}</div>`;
-}
-
-function withGitHub(html, data) {
-  const count = Number.isSafeInteger(data.stars) && data.stars >= 0 ? new Intl.NumberFormat('en-US').format(data.stars) : '—';
-  const label = count === '—' ? 'Star 数量暂不可用' : `${count} Stars，随官网部署更新`;
-  const button = `<a class="github-button" href="${APP}" target="_blank" rel="noopener noreferrer" aria-label="GitHub · ${label}" title="${label}"><span>GitHub</span><span class="github-stars"><span aria-hidden="true">☆</span> ${count}</span></a>`;
-  return html.replace('<div class="nav-actions">', `<div class="nav-actions">${button}`);
-}
 
 function releaseSlug(tag) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(tag)) throw new Error('发行版本标识无效');
@@ -277,7 +266,6 @@ function teamCards(team, prefix, preview = false) {
 function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
   return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '最新正式版、完整更新记录与历史安装文件，都在这里。')
-    + starPrompt()
     + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(latest.tag_name.replace(/^v/, ''))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
@@ -296,7 +284,6 @@ function releasePage(item, latest) {
     } catch { return false; }
   });
   return `<a class="back-link" href="../">← 全部发行版本</a>`
-    + starPrompt()
     + intro(item.prerelease ? 'PREVIEW RELEASE' : 'WHALE GIRL / RELEASE', e(releaseTitle(item)), `<time datetime="${date(item.published_at)}">${date(item.published_at)}</time> · ${item.prerelease ? '预览版' : '正式版'}`)
     + (item.prerelease ? '<div class="notice">这是预览版本，可能存在不稳定行为。安装前请备份配置与数据。</div>' : item.tag_name !== latest.tag_name ? '<div class="notice">这是历史版本，可能缺少后续修复。恢复旧版前请阅读<a href="../../guide/#recovery">升级与恢复步骤</a>，并使用配套的升级前完整备份。</div>' : '')
     + `<div class="release-layout"><section class="release-notes"><p class="eyebrow">WHAT CHANGED</p><h2>完整更新说明</h2>${renderedNotes.html}</section>
@@ -354,7 +341,7 @@ function validatePlugins(plugins, commit) {
     if (item.Hooks || item.Permissions) throw new Error(`旧接口字段不能进入市场目录：${item.Id}`);
     if (item.Level === 1 && !atLeastVersion(item.MinAppVersion, '4.3.0')) throw new Error(`插件最低客户端须为 4.3.0 或以上：${item.Id}`);
     const packageName = `${item.Id}-${item.Version}.zip`;
-    const validDownloads = [`https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/${packageName}`, `https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/${commit}/packages/${packageName}`];
+    const validDownloads = [`https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/${packageName}`, `https://raw.githubusercontent.com/Muzi0336/WG-plugins/${commit}/packages/${packageName}`];
     if (!validDownloads.includes(item.Download)) throw new Error(`插件下载地址无效：${item.Id}`);
     return { ...item, Download: validDownloads[1] };
   });
@@ -365,15 +352,16 @@ function pluginCards(plugins, prefix = './') {
 }
 
 function pluginAuthorEntry() {
-  const prompt = "从 Banan1cee/whale-girl-plugins 的 scripts/skills/whale-plugin-author 安装鲸鲸插件作者 skill。\n先解析 main 的完整提交并记录，优先使用现有 skill-installer，不覆盖已有版本，不安装或启用任何插件。\n安装后用 $whale-plugin-author 帮我制作：【填写你的需求】。\n先明确制作范围，优先 0–3 级，必要能力确实不足才用 4 级；4 级仍不足时才定向调查源码，不擅自修改宿主。\n交付源码、构建方式、测试、安装 ZIP、权限说明和未验证事项，不自动真实发送或投稿。";
+  const command = 'npx skills add Muzi0336/WG-plugins --skill whale-plugin-author --agent codex --global';
   return `<section id="author-skill" class="page-section author-skill" aria-labelledby="author-skill-title">
-    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>把需求交给编码 AI，用官方 whale-plugin-author 从模板开始，完成构建、测试和打包。默认不需要下载鲸鲸宿主源码。</p>
-    <p>优先 0–3 级，必要能力不足才用 4 级；4 级仍不足，先列缺口再定向调查，不擅自修改宿主。</p>
-    <div class="inline-links">${link('https://github.com/Banan1cee/whale-girl-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
-    <div class="author-skill-start"><h3>复制提示词，填写你的需求。</h3><p>Skill 是编码 AI 的作者工具，不是安装到鲸鲸的插件。需支持文件和构建工具的编码 AI；不是给聊天机器人发消息。</p>
-    <details open><summary>安装与制作提示词</summary><pre id="author-skill-prompt">${e(prompt)}</pre></details>
-    <button type="button" class="button secondary" data-copy-prompt="author-skill-prompt" hidden>复制安装与制作提示词</button><p class="copy-status" data-copy-status role="status" aria-live="polite"></p>
-    <p>只制作，不自动启用、真实发送或投稿。whale-plugin/1 需 4.3.0 及兼容客户端，正式发行以<a href="../downloads/">下载中心</a>为准。</p></div>
+    <div><h2 id="author-skill-title">让 AI 帮你制作插件。</h2><p>给编码 AI 安装官方 whale-plugin-author，从模板开始，完成插件构建、测试与打包。</p>
+    <p>Skill 安装到编码 AI，不是安装到鲸鲸的插件；不会自动启用插件或发送消息。</p>
+    <div class="inline-links">${link('https://github.com/Muzi0336/WG-plugins/tree/main/scripts/skills/whale-plugin-author', '查看官方 Skill')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '阅读作者入门')}</div></div>
+    <div class="author-skill-start"><h3>一条命令安装到 Codex</h3>
+    <pre id="author-skill-command"><code>${command.split(' ').map(token => `<span>${e(token)}</span>`).join(' ')}</code></pre>
+    <button type="button" class="button secondary" data-copy-prompt="author-skill-command" hidden>复制安装命令</button>
+    <p>需要 Node.js 22.20.0+ 和 Git；已有同名 Skill 请先备份。</p>
+    <p class="copy-status" data-copy-status role="status" aria-live="polite"></p></div>
   </section><script src="../author-skill.js" defer></script>`;
 }
 
@@ -509,10 +497,9 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   function write(route, title, description, content, current) {
     const folder = path.join(target, route);
     fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, 'index.html'), withGitHub(layout(route, title, description, content, current), data));
+    fs.writeFileSync(path.join(folder, 'index.html'), layout(route, title, description, content, current));
   }
-  home = home.replace('<div class="download-notes">', `${starPrompt()}<div class="download-notes">`);
-  fs.writeFileSync(path.join(target, 'index.html'), withGitHub(home, data));
+  fs.writeFileSync(path.join(target, 'index.html'), home);
   write('downloads/', '下载中心与历史版本', '鲸鲸 Windows 下载与完整发行历史，每个版本都有独立下载页。', downloads(releases, data.latest), 'downloads/');
   for (const item of releases) write(`downloads/${releaseSlug(item.tag_name)}/`, releaseTitle(item), '查看这个版本的更新说明与官方发行文件。', releasePage(item, data.latest), 'downloads/');
   write('guide/', '使用教程', '安装鲸鲸、配置模型、接入微信、测试第一条回复并设置手机远程控制。', guidePage(), 'guide/');

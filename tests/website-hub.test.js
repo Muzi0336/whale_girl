@@ -30,12 +30,12 @@ async function main() {
     const latest = release('v4.1.0');
     const old = release('v3.60');
     const preview = release('v4.2.0-rc.1', { prerelease: true });
-    const data = { latest, stars: 1234, releases: [latest, old, preview, release('v9.0.0', { draft: true })],
+    const data = { latest, releases: [latest, old, preview, release('v9.0.0', { draft: true })],
       fetchedAt: '2026-11-13T08:00:00Z', sourceCommit: 'a'.repeat(40), plugins: [{
         Id: 'text-counter', Name: '<测试插件>', Author: 'Banan1cee', Api: 5, Level: 2, Kind: 'plugin',
         Version: '1.0.0', MinAppVersion: '4.3.0', Description: '真实目录内容。', Sha256: 'b'.repeat(64),
         Provides: { 'tool.run@1': { mode: 'tool', scope: 'manual' } }, Calls: [], DataAccess: [],
-        Download: 'https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/text-counter-1.0.0.zip',
+        Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/text-counter-1.0.0.zip',
         SourceIndex: 'index-v5.json',
       }] };
     buildSite({ root, output, data });
@@ -69,13 +69,10 @@ async function main() {
         '子页面不再显示重复的品牌及页面名称横栏');
     }
     for (const page of [home, archive, oldPage, read('team/index.html')]) {
-      assert.match(page, /class="github-button"[^>]+href="https:\/\/github.com\/Banan1cee\/whale_girl"/);
-      assert.match(page, /1,234 Stars，随官网部署更新/);
-      assert.match(page, /class="github-stars"[^>]*>.*1,234/);
+      assert.doesNotMatch(page, /class="github-button"|class="github-stars"/);
     }
     for (const page of [home, archive, oldPage]) {
-      assert.match(page, /送我们一颗小星星/);
-      assert.match(page, /无需 Star 也能下载/);
+      assert.doesNotMatch(page, /star-prompt|送我们一颗小星星|无需 Star 也能下载|去 GitHub 点个 Star/);
     }
     assert.match(home, /团队成员/);
     assert.doesNotMatch(home, /作者有话说|待作者确认|网站寄语草稿/);
@@ -124,7 +121,7 @@ async function main() {
     assert.match(commentPage, /&lt;script&gt;仅显示文本&lt;\/script&gt;/);
     const scriptPlugin = { ...data.plugins[0], Id: 'script-tool', Name: '脚本工具', Api: 5, Level: 4,
       Kind: 'plugin', MinAppVersion: '4.3.0', SourceIndex: 'index-v5.json', Calls: [], DataAccess: [],
-      Download: 'https://raw.githubusercontent.com/Banan1cee/whale-girl-plugins/main/packages/script-tool-1.0.0.zip' };
+      Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/script-tool-1.0.0.zip' };
     buildSite({ root, output, data: { ...data, plugins: [...data.plugins, scriptPlugin] } });
     const scriptPage = read('plugins/script-tool/index.html');
     assert.match(scriptPage, /4 级插件拥有完整系统权限/);
