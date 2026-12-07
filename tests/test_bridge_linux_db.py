@@ -5,6 +5,7 @@ import sqlite3
 import struct
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -22,6 +23,7 @@ from bridge_linux.db import (
     refresh_database,
     scan_buffer,
     scan_hex_keys,
+    scan_process_memory,
 )
 
 
@@ -129,6 +131,50 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_memory_region_tail_does_not_consume_budget_repeatedly(self):
+        from bridge_linux import db
+        stats = {}
+        with mock.patch.object(db, 'db_page_map', return_value={'fixture.db': bytes(PAGE_SZ)}), \
+             mock.patch.object(db, '_readable_regions', return_value=[(100, 200), (300, 400)]), \
+             mock.patch.object(db.os, 'open', return_value=42), \
+             mock.patch.object(db.os, 'close'), \
+             mock.patch.object(db.os, 'pread', side_effect=lambda fd, size, offset: bytes(size)) as read, \
+             mock.patch.object(db, 'scan_hex_keys', return_value={}):
+            scan_process_memory(123, object(), max_bytes=200, diagnostics=stats)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(stats['bytesRead'], 200)
+        self.assertEqual(stats['regionsVisited'], 2)
+        self.assertTrue(stats['scanComplete'])
+
+    def test_unreadable_region_does_not_abort_remaining_regions(self):
+        from bridge_linux import db
+        stats = {}
+        with mock.patch.object(db, 'db_page_map', return_value={'fixture.db': bytes(PAGE_SZ)}), \
+             mock.patch.object(db, '_readable_regions', return_value=[(100, 200), (300, 400)]), \
+             mock.patch.object(db.os, 'open', return_value=42), \
+             mock.patch.object(db.os, 'close'), \
+             mock.patch.object(db.os, 'pread', side_effect=[OSError(5, 'unreadable'), bytes(100)]), \
+             mock.patch.object(db, 'scan_hex_keys', return_value={}):
+            scan_process_memory(123, object(), max_bytes=200, diagnostics=stats)
+        self.assertEqual(stats['readErrors'], 1)
+        self.assertEqual(stats['bytesRead'], 100)
+        self.assertEqual(stats['regionsVisited'], 2)
+        self.assertFalse(stats['scanComplete'])
+
+    def test_budget_limit_is_reported_as_incomplete(self):
+        from bridge_linux import db
+        stats = {}
+        with mock.patch.object(db, 'db_page_map', return_value={'fixture.db': bytes(PAGE_SZ)}), \
+             mock.patch.object(db, '_readable_regions', return_value=[(100, 200), (300, 400)]), \
+             mock.patch.object(db.os, 'open', return_value=42), \
+             mock.patch.object(db.os, 'close'), \
+             mock.patch.object(db.os, 'pread', side_effect=lambda fd, size, offset: bytes(size)), \
+             mock.patch.object(db, 'scan_hex_keys', return_value={}):
+            scan_process_memory(123, object(), max_bytes=100, diagnostics=stats)
+        self.assertEqual(stats['regionsVisited'], 1)
+        self.assertTrue(stats['budgetExhausted'])
+        self.assertFalse(stats['scanComplete'])
+
     def test_hex_key_with_explicit_salt_is_verified_and_normalized(self):
         key, salt = os.urandom(32), os.urandom(16)
         page = encrypt_page(key, header_only_database(), 1, salt)

@@ -205,6 +205,7 @@ def scan_process_memory(
     *,
     max_bytes: int = MAX_MEMORY_SCAN_BYTES,
     marker_only: bool = True,
+    diagnostics: Optional[dict] = None,
 ) -> dict[str, bytes]:
     """Read /proc/<pid>/mem without ptrace, writing, or injection."""
     pages = db_page_map(account)
@@ -212,6 +213,11 @@ def scan_process_memory(
         return {}
     found: dict[str, bytes] = {}
     remaining = max(0, int(max_bytes))
+    regions = _readable_regions(pid)
+    stats = diagnostics if diagnostics is not None else {}
+    stats.update(bytesRead=0, regionsTotal=len(regions), regionsVisited=0,
+                 readErrors=0, markerHits=0, hexCandidates=0,
+                 budgetExhausted=False, scanComplete=False)
     mem_path = f"/proc/{pid}/mem"
     try:
         fd = os.open(mem_path, os.O_RDONLY)
@@ -220,20 +226,30 @@ def scan_process_memory(
     try:
         chunk_size = 4 * 1024 * 1024
         overlap = 64 * 1024
-        for start, end in _readable_regions(pid):
+        covered = 0
+        for start, end in regions:
             if remaining <= 0 or len(found) == len(pages):
                 break
             cursor = start
+            stats['regionsVisited'] += 1
             while cursor < end and remaining > 0 and len(found) < len(pages):
                 length = min(end - cursor, chunk_size, remaining)
-                chunk = os.pread(fd, length, cursor)
+                try:
+                    chunk = os.pread(fd, length, cursor)
+                except OSError:
+                    stats['readErrors'] += 1
+                    break
                 if not chunk:
+                    stats['readErrors'] += 1
                     break
                 remaining -= len(chunk)
+                stats['bytesRead'] += len(chunk)
+                stats['hexCandidates'] += sum(1 for _ in HEX_KEY_PATTERN.finditer(chunk))
                 unresolved = {rel: page for rel, page in pages.items() if rel not in found}
                 found.update(scan_hex_keys(chunk, unresolved))
                 hit = chunk.find(CIPHER_MARKER)
                 while hit >= 0:
+                    stats['markerHits'] += 1
                     window_start = max(0, hit - overlap)
                     window_end = min(len(chunk), hit + len(CIPHER_MARKER) + overlap)
                     found.update(scan_buffer(chunk[window_start:window_end], pages))
@@ -242,7 +258,13 @@ def scan_process_memory(
                     hit = chunk.find(CIPHER_MARKER, hit + 1)
                 if not marker_only:
                     found.update(scan_buffer(chunk, pages))
-                cursor += max(1, length - overlap)
+                # The final chunk already covers the tail. Re-reading it with
+                # one-byte steps can spend the whole budget in the first map.
+                cursor += len(chunk) if cursor + len(chunk) >= end else max(1, len(chunk) - overlap)
+            if cursor >= end:
+                covered += 1
+        stats['budgetExhausted'] = remaining <= 0 and covered < len(regions)
+        stats['scanComplete'] = covered == len(regions) and stats['readErrors'] == 0
     finally:
         os.close(fd)
     return found

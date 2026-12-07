@@ -26,11 +26,15 @@ def probe() -> dict:
     except OSError as exc:
         return {**result, "reason": "memory_access_denied", "errno": exc.errno}
     try:
-        keys = scan_process_memory(pids[0], account)
+        diagnostics = {}
+        keys = scan_process_memory(pids[0], account, diagnostics=diagnostics)
     except (OSError, RuntimeError):
         return {**result, "reason": "memory_scan_failed"}
+    reason = "verified_keys_available" if keys else "no_verified_keys"
+    if not keys and not diagnostics.get('scanComplete'):
+        reason = "scan_incomplete"
     return {**result, "ok": bool(keys), "verifiedKeyCount": len(keys),
-            "reason": "verified_keys_available" if keys else "no_verified_keys"}
+            "reason": reason, "scan": diagnostics}
 
 
 def main() -> int:
