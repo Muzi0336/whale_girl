@@ -160,7 +160,7 @@ class X11WindowController:
                 continue
             if info.pid != wanted_pid:
                 continue
-            if wanted_title and info.title not in {wanted_title, "微信", "wechat", "WeChat"}:
+            if wanted_title and info.title != wanted_title and info.title.casefold() not in {"微信", "wechat", "weixin"}:
                 continue
             matches.append(info)
         if not matches:

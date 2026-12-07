@@ -19,6 +19,7 @@
 
 ### 修复
 
+- 修复官方 Linux 微信英文主窗口标题 `Weixin` 被拒绝，导致聊天输入框已写入但无法定位发送窗口；继续校验 PID、唯一窗口、前台与缩放坐标。真实客户端已用单次受控点击发送并读回测试标记，完整自动收发尚未验收。
 - 修复 200% 缩放下的横向裁切：滚动区横向策略使用 `NEVER` 且不传播自然宽度，顶栏、状态和页脚限制宽度；验收改用 root 画面按 `xwininfo` 几何裁剪，原先 `ximagesrc` xid 黑边是截图工具原点偏移伪影，不是 GTK 应用裁切。
 - Linux 功能一致性清单缺失、JSON 畸形、`features` 非数组、空数组、条目畸形或重复 id 时全部 fail-closed，不再把空清单当作 complete。
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。

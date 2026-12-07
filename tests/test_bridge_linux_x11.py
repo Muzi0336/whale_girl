@@ -57,6 +57,26 @@ class BridgeLinuxX11Tests(unittest.TestCase):
         fake_window.raise_.assert_called_once()
         fake_window.focus.assert_called_once()
 
+    def test_weixin_main_window_accepts_chat_title_but_requires_pid(self):
+        with mock.patch.object(x11, 'client_window_ids', return_value=(1, 2)), mock.patch.object(
+            x11, 'window_info', side_effect=[
+                x11.WindowInfo(1, 100, 'Weixin', (0, 0, 100, 100)),
+                x11.WindowInfo(2, 200, 'Weixin', (0, 0, 100, 100)),
+            ]
+        ):
+            self.assertEqual(X11WindowController().find_main_window(200, 'File Transfer').xid, 2)
+
+    def test_two_weixin_windows_are_rejected(self):
+        with mock.patch.object(x11, 'client_window_ids', return_value=(1, 2)), mock.patch.object(
+            x11, 'window_info', side_effect=[
+                x11.WindowInfo(1, 200, 'Weixin', (0, 0, 100, 100)),
+                x11.WindowInfo(2, 200, 'Weixin', (0, 0, 100, 100)),
+            ]
+        ):
+            with self.assertRaises(X11WindowError) as caught:
+                X11WindowController().find_main_window(200, 'File Transfer')
+            self.assertEqual(caught.exception.code, 'main_window_ambiguous')
+
 
 if __name__ == "__main__":
     unittest.main()
