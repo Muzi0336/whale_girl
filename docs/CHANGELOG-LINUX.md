@@ -19,9 +19,9 @@
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
 - `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
-- deb 用户服务改为启动本机 supervisor，在 headless 登录下托管内核和微信桥；退出时使用 mixed kill，并受 20 秒 stop timeout 限制。
+- deb 用户服务已配置 supervisor 启动命令和停止策略（mixed kill、20 秒 stop timeout），但 Rust `--service` 入口接线尚未完成，当前不能作为 headless 自启功能交付。
 - 自定义 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 会持久化到用户 systemd 的 managed drop-in：`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，权限 `0600`；默认路径不生成 drop-in。
-- 注销或重新登录后的真实恢复仍需端到端验收，不能仅凭 `systemctl enable` 成功宣称自启完成。
+- 在 `--service` 入口完成接线前无法进行端到端自启验收；注销或重新登录后的真实恢复仍需验证，不能仅凭 `systemctl enable` 成功宣称自启完成。
 
 ### 其他
 
