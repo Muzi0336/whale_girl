@@ -6,6 +6,7 @@ from unittest import mock
 
 from bridge_linux import version_gate
 from bridge_linux import app_control
+from bridge_linux.policy import assert_safe, scan_source
 from bridge_linux.atspi import find_wechat_nodes
 from bridge_linux.db import find_accounts
 
@@ -92,6 +93,11 @@ class BridgeLinuxTests(unittest.TestCase):
         self.assertEqual(captured["args"], ["/usr/bin/wechat"])
         self.assertEqual(captured["env"]["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"], "1")
         self.assertEqual(captured["env"]["QT_ACCESSIBILITY"], "1")
+
+    def test_linux_bridge_has_no_memory_or_injection_access(self):
+        root = Path(__file__).resolve().parents[1] / "bridge_linux"
+        self.assertEqual(scan_source(root), [])
+        assert_safe(root)
 
 
 if __name__ == "__main__":

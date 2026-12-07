@@ -31,3 +31,18 @@ test('认证文件只接受目标微信版本', () => {
     JSON.stringify({ certified: true, wechatVersion: '9.9.9' }));
   assert.equal(wechatBridgeStatus(runtime(root), {}).supported, false);
 });
+
+test('状态接口暴露 Linux 功能一致性缺口', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bridge-parity-'));
+  fs.mkdirSync(path.join(root, 'linux'));
+  fs.writeFileSync(path.join(root, 'linux', 'feature-parity.json'), JSON.stringify({
+    features: [
+      { id: 'status', required: true, linux: 'implemented' },
+      { id: 'voice-send', required: true, linux: 'certification-required' },
+    ],
+  }));
+  if (process.platform !== 'linux') return;
+  const status = wechatBridgeStatus(runtime(root), {});
+  assert.equal(status.featureParity.complete, false);
+  assert.deepEqual(status.featureParity.incomplete, ['voice-send']);
+});

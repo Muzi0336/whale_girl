@@ -16,13 +16,26 @@ function readCertification(root) {
   return null;
 }
 
+function readFeatureParity(root) {
+  const file = path.join(root, 'linux', 'feature-parity.json');
+  try {
+    const value = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return Array.isArray(value.features) ? value.features : [];
+  } catch {
+    return [];
+  }
+}
+
 function wechatBridgeStatus(runtime, env = process.env) {
+  const features = readFeatureParity(runtime.config.root);
+  const incomplete = features.filter((item) => item.required === true && item.linux !== 'implemented').map((item) => item.id);
   if (process.platform === 'win32') {
     return {
       backend: 'windows-uia',
       supported: true,
       clientVersion: null,
       reason: '',
+      featureParity: { complete: incomplete.length === 0, incomplete },
     };
   }
   if (process.platform !== 'linux') {
@@ -31,6 +44,7 @@ function wechatBridgeStatus(runtime, env = process.env) {
       supported: false,
       clientVersion: null,
       reason: '当前系统不支持微信桥接',
+      featureParity: { complete: false, incomplete },
     };
   }
   const cert = readCertification(runtime.config.root);
@@ -39,7 +53,10 @@ function wechatBridgeStatus(runtime, env = process.env) {
     backend: 'linux-atspi',
     supported: Boolean(cert || forced),
     clientVersion: String(env.WHALE_WECHAT_CLIENT_VERSION || cert?.wechatVersion || LINUX_WECHAT_VERSION),
-    reason: cert || forced ? '' : `Linux 微信桥尚未通过 ${LINUX_WECHAT_VERSION} 认证门禁`,
+    reason: cert || forced
+      ? (incomplete.length ? `功能一致性未完成：${incomplete.join(', ')}` : '')
+      : `Linux 微信桥尚未通过 ${LINUX_WECHAT_VERSION} 认证门禁`,
+    featureParity: { complete: incomplete.length === 0, incomplete },
   };
 }
 

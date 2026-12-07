@@ -15,3 +15,5 @@
 - Windows 构建、签名和发行文档统一迁移到 `windows-v*` 平台 tag，历史 `v*` tag 保持不变。
 - Linux 微信启动器强制启用 Qt AT-SPI 无障碍树；真实探测确认默认启动不会暴露自动化节点。
 - AppImage 内置 Python 3.12、GI/PyGObject 与系统 dist-packages，不再要求宿主预装 GTK Python 绑定。
+- 新增 Linux 桥安全扫描：禁止进程内存读取、ptrace、代码注入和 Windows UIA 依赖。
+- 新增 Windows/Linux 功能一致性清单；未完成的微信能力会阻断 Linux Stable 认证。

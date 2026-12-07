@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "releaseRule": "linux-stable-requires-all-required-features",
+  "features": [
+    { "id": "status", "required": true, "linux": "implemented" },
+    { "id": "start-stop", "required": true, "linux": "implemented" },
+    { "id": "model-settings", "required": true, "linux": "implemented" },
+    { "id": "persona", "required": true, "linux": "implemented" },
+    { "id": "plugins", "required": true, "linux": "implemented" },
+    { "id": "stickers", "required": true, "linux": "certification-required" },
+    { "id": "moments", "required": true, "linux": "certification-required" },
+    { "id": "voice", "required": true, "linux": "certification-required" },
+    { "id": "reminders", "required": true, "linux": "certification-required" },
+    { "id": "diagnostics", "required": true, "linux": "implemented" },
+    { "id": "settings", "required": true, "linux": "implemented" },
+    { "id": "text-send", "required": true, "linux": "implemented" },
+    { "id": "mention-send", "required": true, "linux": "implemented" },
+    { "id": "message-receive", "required": true, "linux": "certification-required" },
+    { "id": "image-send", "required": true, "linux": "certification-required" },
+    { "id": "sticker-send", "required": true, "linux": "certification-required" },
+    { "id": "voice-send", "required": true, "linux": "certification-required" },
+    { "id": "contacts-sync", "required": true, "linux": "certification-required" },
+    { "id": "account-switch", "required": true, "linux": "certification-required" }
+  ]
+}
