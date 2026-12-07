@@ -21,6 +21,7 @@ const SIGKILL: c_int = 9;
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGINT: c_int = 2;
 const SIG_ERR: usize = usize::MAX;
+const USER_UNIT_DIR: &str = "systemd/user";
 const DROPIN_DIR: &str = "whale-girl.service.d";
 const DROPIN_NAME: &str = "90-whale-girl-paths.conf";
 const DROPIN_MARKER: &str = "# Managed by Whale Girl Linux launcher. Contains resolved paths only.";
@@ -452,8 +453,12 @@ impl ServiceController {
     }
 
     fn persist_systemd_autostart_paths(&self, enabled: bool) -> Result<bool, ServiceError> {
-        let dropin = self.systemd_dropin_path()?;
-        let defaults = default_whale_paths(&self.environment)?;
+        let manager_env = self.systemd_manager_environment()?;
+        let dropin = systemd_user_config_root(&manager_env)?
+            .join(USER_UNIT_DIR)
+            .join(DROPIN_DIR)
+            .join(DROPIN_NAME);
+        let defaults = default_whale_paths(&manager_env)?;
         let custom = !same_path(&self.paths.config_home, &defaults.0)
             || !same_path(&self.paths.data_home, &defaults.1);
         if !enabled || !custom {
@@ -468,19 +473,25 @@ impl ServiceController {
     }
 
     fn systemd_dropin_path(&self) -> Result<PathBuf, ServiceError> {
+        let manager_env = self.systemd_manager_environment()?;
+        Ok(systemd_user_config_root(&manager_env)?
+            .join(USER_UNIT_DIR)
+            .join(DROPIN_DIR)
+            .join(DROPIN_NAME))
+    }
+
+    fn systemd_manager_environment(&self) -> Result<Vec<(String, String)>, ServiceError> {
         let output = self
-            .command(Path::new("systemd-analyze"))
-            .args(["--user", "unit-paths"])
+            .command(Path::new("systemctl"))
+            .args(["--user", "show-environment"])
             .output()
-            .map_err(|error| ServiceError::new(format!("查询 systemd 用户配置根失败：{error}")))?;
+            .map_err(|error| {
+                ServiceError::new(format!("读取 systemd user manager 环境失败：{error}"))
+            })?;
         if !output.status.success() {
             return Err(ServiceError::new(systemd_error(&output.stderr)));
         }
-        Ok(
-            parse_systemd_user_config_root(&String::from_utf8_lossy(&output.stdout))?
-                .join(DROPIN_DIR)
-                .join(DROPIN_NAME),
-        )
+        parse_show_environment(&String::from_utf8_lossy(&output.stdout))
     }
 
     fn run_systemctl(&self, args: &[&str]) -> Result<(), ServiceError> {
@@ -874,16 +885,133 @@ fn default_whale_paths(env: &[(String, String)]) -> Result<(PathBuf, PathBuf), S
     ))
 }
 
-fn parse_systemd_user_config_root(output: &str) -> Result<PathBuf, ServiceError> {
-    for line in output.lines() {
-        let path = PathBuf::from(line.trim());
-        if path.is_absolute() && path.ends_with("systemd/user") {
-            return Ok(path);
+fn systemd_user_config_root(env: &[(String, String)]) -> Result<PathBuf, ServiceError> {
+    if let Some(value) = environment_value(env, "XDG_CONFIG_HOME") {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err(ServiceError::new(
+                "systemd user manager 的 XDG_CONFIG_HOME 不是绝对路径",
+            ));
+        }
+        return Ok(path);
+    }
+    let home = environment_value(env, "HOME")
+        .ok_or_else(|| ServiceError::new("systemd user manager 未提供 HOME"))?;
+    Ok(PathBuf::from(home).join(".config"))
+}
+
+fn parse_show_environment(output: &str) -> Result<Vec<(String, String)>, ServiceError> {
+    let mut values = Vec::new();
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let (key, raw) = line
+            .split_once('=')
+            .ok_or_else(|| ServiceError::new("systemctl --user show-environment 返回了无效行"))?;
+        if !key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err(ServiceError::new("systemd manager 环境变量名无效"));
+        }
+        values.push((key.to_owned(), decode_show_environment_value(raw)?));
+    }
+    Ok(values)
+}
+
+fn decode_show_environment_value(raw: &str) -> Result<String, ServiceError> {
+    if let Some(value) = raw
+        .strip_prefix("$'")
+        .and_then(|value| value.strip_suffix('\''))
+    {
+        return decode_ansi_c(value);
+    }
+    if let Some(value) = raw
+        .strip_prefix('\'')
+        .and_then(|value| value.strip_suffix('\''))
+    {
+        return Ok(value.to_owned());
+    }
+    Ok(raw.to_owned())
+}
+
+fn decode_ansi_c(raw: &str) -> Result<String, ServiceError> {
+    let mut chars = raw.chars().peekable();
+    let mut out = String::new();
+    while let Some(character) = chars.next() {
+        if character != '\\' {
+            out.push(character);
+            continue;
+        }
+        let escaped = chars
+            .next()
+            .ok_or_else(|| ServiceError::new("systemd manager 环境值以反斜杠结尾"))?;
+        match escaped {
+            'a' => out.push('\x07'),
+            'b' => out.push('\x08'),
+            'f' => out.push('\x0c'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\x0b'),
+            '\\' => out.push('\\'),
+            '\'' => out.push('\''),
+            '"' => out.push('"'),
+            'x' => {
+                let value = take_hex(&mut chars, 2)?;
+                out.push(char::from_u32(value).ok_or_else(|| {
+                    ServiceError::new("systemd manager 环境值含无效十六进制字符")
+                })?);
+            }
+            'u' => {
+                let value = take_hex(&mut chars, 4)?;
+                out.push(char::from_u32(value).ok_or_else(|| {
+                    ServiceError::new("systemd manager 环境值含无效 Unicode 字符")
+                })?);
+            }
+            'U' => {
+                let value = take_hex(&mut chars, 8)?;
+                out.push(char::from_u32(value).ok_or_else(|| {
+                    ServiceError::new("systemd manager 环境值含无效 Unicode 字符")
+                })?);
+            }
+            digit @ '0'..='7' => {
+                let mut value = digit.to_digit(8).unwrap_or_default();
+                for _ in 0..2 {
+                    let Some(next) = chars.peek().copied() else {
+                        break;
+                    };
+                    let Some(digit) = next.to_digit(8) else {
+                        break;
+                    };
+                    chars.next();
+                    value = value * 8 + digit;
+                }
+                out.push(
+                    char::from_u32(value).ok_or_else(|| {
+                        ServiceError::new("systemd manager 环境值含无效八进制字符")
+                    })?,
+                );
+            }
+            other => out.push(other),
         }
     }
-    Err(ServiceError::new(
-        "systemd-analyze 未返回实际用户配置根，拒绝写入 drop-in",
-    ))
+    Ok(out)
+}
+
+fn take_hex(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    count: usize,
+) -> Result<u32, ServiceError> {
+    let mut value = 0_u32;
+    for _ in 0..count {
+        let character = chars
+            .next()
+            .ok_or_else(|| ServiceError::new("systemd manager 环境值转义不完整"))?;
+        value = value * 16
+            + character
+                .to_digit(16)
+                .ok_or_else(|| ServiceError::new("systemd manager 环境值含无效十六进制字符"))?;
+    }
+    Ok(value)
 }
 
 fn systemd_environment_assignment(key: &str, path: &Path) -> Result<String, ServiceError> {
@@ -1043,13 +1171,16 @@ mod tests {
         fs::set_permissions(path, permissions).unwrap();
     }
 
-    fn systemd_analyze_fixture(bin: &Path, config_root: &Path) {
+    fn systemctl_environment_fixture(bin: &Path, home: &Path, xdg_config: Option<&Path>) {
         fs::create_dir_all(bin).unwrap();
+        let xdg = xdg_config
+            .map(|path| format!("printf 'XDG_CONFIG_HOME=%s\\n' \"{}\"\n", path.display()))
+            .unwrap_or_default();
         executable(
-            &bin.join("systemd-analyze"),
+            &bin.join("systemctl"),
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"{}\"\n",
-                config_root.join("systemd/user").display()
+                "#!/bin/sh\nif [ \"$2\" = show-environment ]; then printf 'HOME=%s\\n' \"{}\"; {xdg}fi\nexit 0\n",
+                home.display()
             ),
         );
     }
@@ -1337,8 +1468,9 @@ mod tests {
         };
         fs::create_dir_all(&paths.app_root).unwrap();
         let bin = root.join("bin");
+        let manager_home = root.join("manager-home");
         let manager_config = root.join("manager-xdg");
-        systemd_analyze_fixture(&bin, &manager_config);
+        systemctl_environment_fixture(&bin, &manager_home, Some(&manager_config));
         let env = vec![
             (
                 "PATH".to_owned(),
@@ -1393,7 +1525,7 @@ mod tests {
         };
         fs::create_dir_all(&paths.app_root).unwrap();
         let bin = root.join("bin");
-        systemd_analyze_fixture(&bin, &home.join(".config"));
+        systemctl_environment_fixture(&bin, &home, None);
         let env = vec![
             (
                 "PATH".to_owned(),
@@ -1428,13 +1560,16 @@ mod tests {
         let ready = root.join("ready");
         let order_value = order.to_string_lossy().into_owned();
         let ready_value = ready.to_string_lossy().into_owned();
+        let manager_home = root.join("manager-home");
+        let manager_xdg = root.join("xdg");
+        let manager_home_value = manager_home.to_string_lossy().into_owned();
+        let manager_xdg_value = manager_xdg.to_string_lossy().into_owned();
         executable(
             &bin.join("systemctl"),
             &format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"{order_value}\"\ncase \"$2\" in enable|restart) touch \"{ready_value}\" ;; esac\nexit 0\n"
+                "#!/bin/sh\nif [ \"$2\" = show-environment ]; then printf 'HOME=%s\\n' \"{manager_home_value}\"; printf 'XDG_CONFIG_HOME=%s\\n' \"{manager_xdg_value}\"; exit 0; fi\nprintf '%s\\n' \"$2\" >> \"{order_value}\"\ncase \"$2\" in enable|restart) touch \"{ready_value}\" ;; esac\nexit 0\n"
             ),
         );
-        systemd_analyze_fixture(&bin, &root.join("xdg"));
         let health = HealthServer::start(&paths, None, 4242, ready);
         fs::write(
             paths.data_home.join("server-port.txt"),
@@ -1488,6 +1623,21 @@ mod tests {
         );
         let control = Path::new("/tmp/bad\npath");
         assert!(systemd_environment_assignment("WHALE_DATA_HOME", control).is_err());
+    }
+
+    #[test]
+    fn manager_environment_decodes_ansi_c_paths_for_the_actual_config_root() {
+        let output =
+            "HOME=$'/tmp/home space\\'quote'\nXDG_CONFIG_HOME=$'/tmp/config space/percent%'\n";
+        let env = parse_show_environment(output).unwrap();
+        assert_eq!(
+            environment_value(&env, "HOME"),
+            Some("/tmp/home space'quote")
+        );
+        assert_eq!(
+            systemd_user_config_root(&env).unwrap(),
+            PathBuf::from("/tmp/config space/percent%")
+        );
     }
 
     #[test]
