@@ -298,6 +298,20 @@ class BridgeLinuxAtspiTests(unittest.TestCase):
         click.assert_not_called()
         self.assertEqual(editor.text, MARKER)
 
+    def test_mouse_preflight_failure_leaves_empty_composer_untouched(self):
+        desktop, editor, send = make_app()
+        send.action_names = ("SetFocus",)
+        client = AtspiWechat(desktop)
+        with mock.patch.object(
+            client,
+            "_prepare_mouse_submit",
+            side_effect=AtspiBridgeError("main_window_missing", "missing"),
+        ), mock.patch.object(atspi, "_mouse_click") as click:
+            with self.assertRaises(AtspiBridgeError):
+                client.send_text(MARKER, TARGET)
+        self.assertEqual(editor.text, "")
+        click.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

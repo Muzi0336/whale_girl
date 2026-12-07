@@ -634,6 +634,13 @@ class AtspiWechat:
             selected_method = "action" if click_index is not None else "mouse"
         if dry_run:
             return SendResult(status="ready", reason=f"dry_run:{selected_method}", target=wanted)
+        if selected_method == "mouse":
+            # Prove the desktop target before changing the user's composer;
+            # validate it again after typing because activation can change it.
+            nodes, _ = self._prepare_mouse_submit(nodes, wanted, existing)
+            editable = _editable(nodes.input_node)
+            if editable is None:
+                raise AtspiBridgeError("editor_unavailable", "微信输入框不支持 AT-SPI 写入")
         if existing_empty:
             editable.set_text_contents(payload)
             if not _wait_text(nodes.input_node, payload, verify_timeout):
