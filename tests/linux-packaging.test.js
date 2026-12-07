@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
@@ -28,9 +29,12 @@ test('Linux 包版本与 CHANGELOG 最新条目对齐', () => {
 test('Linux 构建脚本覆盖 deb、AppImage 和当前产物校验值', () => {
   const script = read('linux/scripts/build-package.sh');
   assert.match(script, /dpkg-deb --root-owner-group --build/);
-  assert.match(script, /deploy_args=\(--appdir "\$appdir" --executable "\$appdir\/runtime\/node"/);
-  assert.ok(script.includes('--executable "$appdir/usr/bin/xprop"'));
-  assert.ok(script.includes('--executable "$appdir/whale-girl-launcher"'));
+  assert.match(script, /appimage_deploy_executables\(\)/);
+  assert.ok(script.includes('"$appdir/opt/whale-girl/runtime/node"'));
+  assert.ok(script.includes('"$appdir/opt/whale-girl/whale-girl-launcher"'));
+  assert.ok(script.includes('"$appdir/usr/bin/python3"'));
+  assert.ok(script.includes('"$appdir/usr/bin/xprop"'));
+  assert.ok(script.includes('deploy_args+=(--executable "$executable")'));
   assert.match(script, /DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "\$linuxdeploy" "\$\{deploy_args\[@\]\}"/);
   assert.match(script, /appimagetool.*--runtime-file/s);
   assert.match(script, /WhaleGirl-\$\{VER\}-x86_64\.AppImage/);
@@ -41,6 +45,30 @@ test('Linux 构建脚本覆盖 deb、AppImage 和当前产物校验值', () => {
   assert.match(script, /GITHUB_ACTIONS/);
   assert.match(script, /OUT="\$ARTIFACTS"/);
   assert.match(script, /installer\/linux\/tools/);
+});
+
+test('debug linuxdeploy executable helper 行为验证真实 AppDir 路径', (t) => {
+  fs.mkdirSync(path.join(root, 'artifacts/linux'), { recursive: true });
+  const fixture = fs.mkdtempSync(path.join(root, 'artifacts/linux/test-debug-'));
+  t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const files = [
+    'opt/whale-girl/runtime/node',
+    'opt/whale-girl/whale-girl-launcher',
+    'usr/bin/python3',
+    'usr/bin/xprop',
+  ];
+  for (const rel of files) {
+    const file = path.join(fixture, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    fs.chmodSync(file, 0o755);
+  }
+  const output = execFileSync('bash', [
+    path.join(root, 'linux/scripts/build-package.sh'),
+    '--debug-linuxdeploy-executables',
+    fixture,
+  ], { cwd: root, encoding: 'utf8' });
+  assert.deepEqual(output.trim().split('\n'), files.map((rel) => path.join(fixture, rel)));
 });
 
 test('AppImage 工具校验在 build_appimage 前从 tools 目录执行', () => {
@@ -175,6 +203,10 @@ test('AppImage 显式部署 ELF、库和 typelib 依赖', () => {
   assert.match(script, /dynload_args=\(--appdir "\$appdir" --deploy-deps-only\)/);
   assert.match(script, /find "\$dynload_dir" -maxdepth 1 -type f -name '\*\.so'/);
   assert.match(script, /_rust\.abi3\.so/);
+  assert.match(script, /libgtk-4\.so\.1/);
+  assert.match(script, /libgio-2\.0\.so\.0/);
+  assert.match(script, /libgobject-2\.0\.so\.0/);
+  assert.match(script, /libglib-2\.0\.so\.0/);
   assert.match(script, /libgtk-3\.so\.0/);
   assert.match(script, /libgdk-3\.so\.0/);
   assert.match(script, /libatspi\.so\.0/);
@@ -182,6 +214,7 @@ test('AppImage 显式部署 ELF、库和 typelib 依赖', () => {
     assert.ok(script.includes(typelib), typelib);
   }
   assert.match(script, /--library "\$gi_lib" --library "\$rust_lib"/);
+  assert.match(script, /--library "\$libgtk4" --library "\$libgio" --library "\$libgobject" --library "\$libglib"/);
   assert.match(script, /--library "\$libgtk3" --library "\$libgdk3" --library "\$libatspi"/);
   assert.match(script, /dist-packages\/cryptography" \\\n\s+-type f -name '\*\.pyc' -delete/);
   assert.match(script, /dist-packages\/cryptography" \\\n\s+-depth -type d -name __pycache__ -empty -delete/);
@@ -217,6 +250,16 @@ test('烟测解包到 build-* 并检查 Rust launcher、入口和关键资源', 
   assert.match(script, /ldd \/usr\/bin\/xprop/);
   assert.match(script, /ldd "\$package_root\/usr\/bin\/xprop"/);
   assert.doesNotMatch(script, /xprop -version/);
+  assert.match(script, /verify_appimage_gtk_hook/);
+  assert.ok(script.includes("grep -Eq 'source[[:space:]]+.*apprun-hooks.*linuxdeploy-plugin-gtk\\.sh'"));
+  assert.match(script, /XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR GTK_PATH GDK_PIXBUF/);
+  assert.match(script, /xvfb-run -a timeout --kill-after=2s 8s/);
+  assert.match(script, /WHALE_KERNEL_PORT=18788/);
+  assert.match(script, /Gtk-CRITICAL/);
+  assert.match(script, /LD_DEBUG=libs/);
+  assert.match(script, /run_deb_gui_smoke/);
+  assert.match(script, /run_appimage_gui_smoke/);
+  assert.match(script, /calling init: \$package_root\/usr\/lib\/\$lib/);
 });
 
 test('打包只从 .tools 调 Cargo，不复制工具链或 rust target', () => {

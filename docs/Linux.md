@@ -25,6 +25,7 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
   和 `x11-utils`。
 - `WhaleGirl-<版本>-x86_64.AppImage`：可移植运行，由控制台管理内嵌 Node 子进程。
   AppImage 内置 Node、Python stdlib、GI/cryptography、xprop 和 GTK3/AT-SPI 运行依赖。
+  AppImage 打包已显式部署 GTK4/GIO/GObject，并准备实际 GUI smoke；尚未用构建出的包完成验证。
 
 配置和数据遵循 XDG：
 

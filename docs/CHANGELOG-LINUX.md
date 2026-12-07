@@ -12,6 +12,7 @@
 - AppImage 只复制 Python bridge 实际需要的 `gi`、`cryptography` 和 `xprop`，并显式部署 GTK3/AT-SPI、Python 扩展、typelib 与 Node/Python ELF 依赖。
 - 打包烟测只在 worktree 的 `artifacts/linux` 工作区内解包，不安装到系统，并实际导入 GI、cryptography、bridge_linux 后检查 Rust launcher、Node、xprop 和运行资源。
 - AppImage 构建前会从 `installer/linux/tools/` 目录校验固定工具校验和，并检查 linuxdeploy、GTK 插件、appimagetool 和 runtime。
+- AppImage 打包已显式部署 GTK4/GIO/GObject 运行库，并准备隔离 Xvfb GUI smoke；当前尚未以实际构建出的包执行该 smoke。
 
 ### 修复
 

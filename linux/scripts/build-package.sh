@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 ARTIFACTS="$ROOT/artifacts/linux"
 MODE=both
+DEBUG_LINUXDEPLOY_APPDIR=
 if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   OUT="$ARTIFACTS"
 else
@@ -16,6 +17,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --mode) MODE=${2:?missing mode}; shift 2 ;;
     --out) OUT=${2:?missing output}; shift 2 ;;
+    --debug-linuxdeploy-executables) DEBUG_LINUXDEPLOY_APPDIR=${2:?missing appdir}; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -24,6 +26,29 @@ case "$MODE" in
   deb|appimage|both) ;;
   *) echo "--mode must be deb, appimage, or both" >&2; exit 2 ;;
 esac
+
+appimage_deploy_executables() {
+  local appdir="$1"
+  printf '%s\n' \
+    "$appdir/opt/whale-girl/runtime/node" \
+    "$appdir/opt/whale-girl/whale-girl-launcher" \
+    "$appdir/usr/bin/python3" \
+    "$appdir/usr/bin/xprop"
+}
+
+debug_linuxdeploy_executables() {
+  local appdir path
+  appdir=$(cd "${1:?}" && pwd)
+  while IFS= read -r path; do
+    [[ -x "$path" ]] || { echo "missing executable: $path" >&2; exit 1; }
+    printf '%s\n' "$path"
+  done < <(appimage_deploy_executables "$appdir")
+}
+
+if [[ -n "$DEBUG_LINUXDEPLOY_APPDIR" ]]; then
+  debug_linuxdeploy_executables "$DEBUG_LINUXDEPLOY_APPDIR"
+  exit 0
+fi
 
 verify_appimage_tools() {
   local linuxdeploy="$TOOLS/linuxdeploy-x86_64.AppImage"
@@ -172,7 +197,7 @@ build_appimage() {
   local appdir="$RUN_ROOT/AppDir"
   local package="$BUILD_OUT/WhaleGirl-${VER}-x86_64.AppImage"
   local python_bin python_stdlib python_version dist_packages pkg_config typelib_dir
-  local dynload_dir gi_lib rust_lib libgtk3 libgdk3 libatspi typelib dynlib
+  local dynload_dir gi_lib rust_lib libgtk4 libgio libgobject libglib libgtk3 libgdk3 libatspi typelib dynlib executable
   local -a deploy_args dynload_args
   mv "$RUN_ROOT/root" "$appdir"
   python_bin=$(command -v python3)
@@ -243,16 +268,26 @@ EOF
   [[ -d "$dynload_dir" ]] || { echo "python lib-dynload directory is missing" >&2; exit 1; }
   [[ -n "$gi_lib" && -f "$gi_lib" ]] || { echo "python gi extension is missing" >&2; exit 1; }
   [[ -f "$rust_lib" ]] || { echo "cryptography Rust extension is missing" >&2; exit 1; }
+  libgtk4=$(ldconfig -p | awk '$1 == "libgtk-4.so.1" { print $NF; exit }')
+  libgio=$(ldconfig -p | awk '$1 == "libgio-2.0.so.0" { print $NF; exit }')
+  libgobject=$(ldconfig -p | awk '$1 == "libgobject-2.0.so.0" { print $NF; exit }')
+  libglib=$(ldconfig -p | awk '$1 == "libglib-2.0.so.0" { print $NF; exit }')
   libgtk3=$(ldconfig -p | awk '$1 == "libgtk-3.so.0" { print $NF; exit }')
   libgdk3=$(ldconfig -p | awk '$1 == "libgdk-3.so.0" { print $NF; exit }')
   libatspi=$(ldconfig -p | awk '$1 == "libatspi.so.0" { print $NF; exit }')
+  [[ -n "$libgtk4" && -f "$libgtk4" ]] || { echo "libgtk-4.so.1 is missing on build host" >&2; exit 1; }
+  [[ -n "$libgio" && -f "$libgio" ]] || { echo "libgio-2.0.so.0 is missing on build host" >&2; exit 1; }
+  [[ -n "$libgobject" && -f "$libgobject" ]] || { echo "libgobject-2.0.so.0 is missing on build host" >&2; exit 1; }
+  [[ -n "$libglib" && -f "$libglib" ]] || { echo "libglib-2.0.so.0 is missing on build host" >&2; exit 1; }
   [[ -n "$libgtk3" && -f "$libgtk3" ]] || { echo "libgtk-3.so.0 is missing on build host" >&2; exit 1; }
   [[ -n "$libgdk3" && -f "$libgdk3" ]] || { echo "libgdk-3.so.0 is missing on build host" >&2; exit 1; }
   [[ -n "$libatspi" && -f "$libatspi" ]] || { echo "libatspi.so.0 is missing on build host" >&2; exit 1; }
-  deploy_args=(--appdir "$appdir" --executable "$appdir/runtime/node" --executable "$appdir/usr/bin/python3")
-  deploy_args+=(--executable "$appdir/usr/bin/xprop")
-  deploy_args+=(--executable "$appdir/whale-girl-launcher")
+  deploy_args=(--appdir "$appdir")
+  while IFS= read -r executable; do
+    deploy_args+=(--executable "$executable")
+  done < <(appimage_deploy_executables "$appdir")
   deploy_args+=(--library "$gi_lib" --library "$rust_lib")
+  deploy_args+=(--library "$libgtk4" --library "$libgio" --library "$libgobject" --library "$libglib")
   deploy_args+=(--library "$libgtk3" --library "$libgdk3" --library "$libatspi")
   deploy_args+=(--plugin gtk)
   TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
@@ -332,6 +367,94 @@ verify_deb_depends() {
   done
 }
 
+verify_gui_smoke_tools() {
+  command -v xvfb-run >/dev/null 2>&1 || { echo "xvfb-run is required for GUI smoke" >&2; return 1; }
+  command -v timeout >/dev/null 2>&1 || { echo "timeout is required for GUI smoke" >&2; return 1; }
+}
+
+verify_appimage_gtk_hook() {
+  local package_root="$1"
+  local hook="$package_root/apprun-hooks/linuxdeploy-plugin-gtk.sh"
+  local marker
+  grep -Eq 'source[[:space:]]+.*apprun-hooks.*linuxdeploy-plugin-gtk\.sh' "$package_root/AppRun" || {
+    echo "appimage smoke: AppRun does not source the linuxdeploy GTK hook" >&2
+    return 1
+  }
+  [[ -f "$hook" ]] || { echo "appimage smoke: linuxdeploy GTK hook is missing" >&2; return 1; }
+  for marker in XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR GTK_PATH GDK_PIXBUF; do
+    grep -Fq "$marker" "$hook" || { echo "appimage smoke: GTK hook missing $marker" >&2; return 1; }
+  done
+}
+
+run_deb_gui_smoke() {
+  local package_root="$1"
+  local app_root="$2"
+  local smoke_root="$RUN_ROOT/smoke/gui-deb"
+  local home="$smoke_root/home"
+  local config="$smoke_root/config"
+  local data="$smoke_root/data"
+  local runtime="$smoke_root/runtime"
+  local tmp="$smoke_root/tmp"
+  local stdout_log="$smoke_root/stdout.log"
+  local stderr_log="$smoke_root/stderr.log"
+  local code
+  verify_gui_smoke_tools
+  mkdir -p "$home" "$config" "$data" "$runtime" "$tmp"
+  set +e
+  env -i PATH=/usr/bin:/bin \
+    HOME="$home" \
+    XDG_CONFIG_HOME="$config" \
+    XDG_DATA_HOME="$data" \
+    XDG_RUNTIME_DIR="$runtime" \
+    WHALE_CONFIG_HOME="$config/whale-girl" \
+    WHALE_DATA_HOME="$data/whale-girl" \
+    TMPDIR="$tmp" \
+    WHALE_KERNEL_PORT=18788 \
+    WHALE_APP_ROOT="$app_root" \
+    xvfb-run -a timeout --kill-after=2s 8s "$package_root/usr/bin/whale-girl" >"$stdout_log" 2>"$stderr_log"
+  code=$?
+  set -e
+  [[ $code -eq 124 ]] || { echo "deb GUI smoke: process exited before timeout (code $code)" >&2; return 1; }
+  ! grep -Fq 'Gtk-CRITICAL' "$stderr_log" || { echo "deb GUI smoke: Gtk-CRITICAL detected" >&2; return 1; }
+}
+
+run_appimage_gui_smoke() {
+  local package_root="$1"
+  local smoke_root="$RUN_ROOT/smoke/gui-appimage"
+  local home="$smoke_root/home"
+  local config="$smoke_root/config"
+  local data="$smoke_root/data"
+  local runtime="$smoke_root/runtime"
+  local tmp="$smoke_root/tmp"
+  local stdout_log="$smoke_root/stdout.log"
+  local stderr_log="$smoke_root/stderr.log"
+  local code lib found
+  verify_gui_smoke_tools
+  mkdir -p "$home" "$config" "$data" "$runtime" "$tmp"
+  set +e
+  env -i PATH="$package_root/usr/bin:/usr/bin:/bin" \
+    HOME="$home" \
+    XDG_CONFIG_HOME="$config" \
+    XDG_DATA_HOME="$data" \
+    XDG_RUNTIME_DIR="$runtime" \
+    WHALE_CONFIG_HOME="$config/whale-girl" \
+    WHALE_DATA_HOME="$data/whale-girl" \
+    TMPDIR="$tmp" \
+    WHALE_KERNEL_PORT=18788 \
+    LD_DEBUG=libs \
+    xvfb-run -a timeout --kill-after=2s 8s "$package_root/AppRun" >"$stdout_log" 2>"$stderr_log"
+  code=$?
+  set -e
+  [[ $code -eq 124 ]] || { echo "AppImage GUI smoke: process exited before timeout (code $code)" >&2; return 1; }
+  ! grep -Fq 'Gtk-CRITICAL' "$stderr_log" || { echo "AppImage GUI smoke: Gtk-CRITICAL detected" >&2; return 1; }
+  for lib in libgtk-4.so.1 libgio-2.0.so.0 libgobject-2.0.so.0; do
+    found=0
+    grep -Fq "calling init: $package_root/usr/lib/$lib" "$stderr_log" && found=1
+    grep -Fq "file=$package_root/usr/lib/$lib" "$stderr_log" && found=1
+    [[ $found -eq 1 ]] || { echo "AppImage GUI smoke: $lib not loaded from package usr/lib" >&2; return 1; }
+  done
+}
+
 smoke_deb() {
   local package="$1"
   local smoke_root="$RUN_ROOT/smoke/deb-${VER}"
@@ -365,6 +488,7 @@ import bridge_linux.x11
 assert os.path.commonpath([app_root, os.path.realpath(bridge_linux.__file__)]) == app_root
 PY
   )
+  run_deb_gui_smoke "$smoke_root" "$app_root"
 }
 
 smoke_appimage() {
@@ -401,6 +525,7 @@ smoke_appimage() {
       return 1
     }
   done
+  verify_appimage_gtk_hook "$package_root"
   env -i PATH="$package_root/usr/bin:/usr/bin:/bin" LD_LIBRARY_PATH="$package_root/usr/lib" \
     "$app_root/runtime/node" --version >/dev/null
   env -i PATH="$package_root/usr/bin:/usr/bin:/bin" LD_LIBRARY_PATH="$package_root/usr/lib" \
@@ -442,6 +567,7 @@ assert inside(bridge_linux.__file__, app_root)
 assert inside(bridge_linux.atspi.__file__, app_root)
 PY
   )
+  run_appimage_gui_smoke "$package_root"
 }
 
 declare -a BUILT_PACKAGES=()
