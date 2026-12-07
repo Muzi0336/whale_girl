@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -28,6 +29,7 @@ RESERVE_SZ = 80
 KDF_ITER = 256000
 MAX_MEMORY_SCAN_BYTES = 1024 * 1024 * 1024
 CIPHER_MARKER = b"com.Tencent.WCDB.Config.Cipher"
+HEX_KEY_PATTERN = re.compile(rb"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{96}|[0-9a-fA-F]{64})(?![0-9a-fA-F])")
 WAL_HEADER_SZ = 32
 WAL_FRAME_SZ = 24 + PAGE_SZ
 DB_ROOT_NAMES = ("xwechat_files", "WeChat Files", "xwechat_files_data")
@@ -129,9 +131,31 @@ def db_page_map(account: Account) -> dict[str, bytes]:
     return pages
 
 
+def scan_hex_keys(buffer: bytes, pages: dict[str, bytes], verifier=verify_key) -> dict[str, bytes]:
+    """Verify Linux WCDB hex-encoded raw keys; never infer a key from shape."""
+    found: dict[str, bytes] = {}
+    for match in HEX_KEY_PATTERN.finditer(buffer):
+        candidate = bytes.fromhex(match.group().decode("ascii"))
+        for rel, page1 in pages.items():
+            if rel in found:
+                continue
+            # Standard encrypted headers retain their own salt. Normalize to
+            # 32 bytes so decryption does not mistake them for plaintext headers.
+            if verifier(candidate[:32], page1):
+                found[rel] = candidate[:32]
+            elif len(candidate) == 48 and page1[:16] == b"SQLite format 3\x00" and verifier(candidate, page1):
+                found[rel] = candidate
+        if len(found) == len(pages):
+            break
+    return found
+
+
 def scan_buffer(buffer: bytes, pages: dict[str, bytes], verifier=verify_key) -> dict[str, bytes]:
     found: dict[str, bytes] = {}
     if not pages:
+        return found
+    found.update(scan_hex_keys(buffer, pages, verifier))
+    if len(found) == len(pages):
         return found
     for offset in range(0, max(0, len(buffer) - 31), 4):
         candidate = buffer[offset:offset + 32]
@@ -206,6 +230,8 @@ def scan_process_memory(
                 if not chunk:
                     break
                 remaining -= len(chunk)
+                unresolved = {rel: page for rel, page in pages.items() if rel not in found}
+                found.update(scan_hex_keys(chunk, unresolved))
                 hit = chunk.find(CIPHER_MARKER)
                 while hit >= 0:
                     window_start = max(0, hit - overlap)

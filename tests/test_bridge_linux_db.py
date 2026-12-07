@@ -20,6 +20,8 @@ from bridge_linux.db import (
     merge_wal,
     read_messages,
     refresh_database,
+    scan_buffer,
+    scan_hex_keys,
 )
 
 
@@ -127,6 +129,22 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_hex_key_with_explicit_salt_is_verified_and_normalized(self):
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        payload = b"odd" + b"x'" + (key + salt).hex().encode() + b"'"
+        self.assertEqual(scan_hex_keys(payload, {'message/message_0.db': page}),
+                         {'message/message_0.db': key})
+        self.assertEqual(scan_buffer(payload, {'message/message_0.db': page}),
+                         {'message/message_0.db': key})
+
+    def test_bare_hex_key_is_cross_verified_and_wrong_key_rejected(self):
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        payload = b"wrong='" + os.urandom(32).hex().encode() + b"';key='" + key.hex().upper().encode() + b"'"
+        self.assertEqual(scan_hex_keys(payload, {'message.db': page}), {'message.db': key})
+        self.assertEqual(scan_hex_keys(os.urandom(32).hex().encode(), {'message.db': page}), {})
+
     def test_find_accounts_supports_all_four_layouts(self):
         work = artifact_dir("account-layouts")
 
