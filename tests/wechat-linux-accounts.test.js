@@ -39,17 +39,17 @@ function runtime(root) {
 test('Linux 默认发现 ~/文档/xwechat_files，不要求先手填 dbDir', () => {
   const root = fixture('default');
   const home = path.join(root, 'home');
-  account(path.join(home, '文档', 'xwechat_files'), 'wxid_default_abcd');
+  account(path.join(home, '文档', 'xwechat_files'), 'wxid_test_default_abcd');
   const payload = wechatAccountsPayload(runtime(root), { platform: 'linux', home });
   assert.equal(payload.dbDirSource, 'auto');
   assert.equal(payload.dbDir, path.join(home, '文档', 'xwechat_files'));
-  assert.deepEqual(payload.accounts.map((item) => item.account), ['wxid_default_abcd']);
+  assert.deepEqual(payload.accounts.map((item) => item.account), ['wxid_test_default_abcd']);
 });
 
 test('配置的 wechat.dbDir 必须原样生效，即使默认目录也有账号', () => {
   const root = fixture('configured');
   const home = path.join(root, 'home');
-  account(path.join(home, '文档', 'xwechat_files'), 'wxid_default_abcd');
+  account(path.join(home, '文档', 'xwechat_files'), 'wxid_test_default_abcd');
   const configured = path.join(root, 'manual-empty');
   fs.mkdirSync(configured, { recursive: true });
   const app = runtime(root);
@@ -63,7 +63,7 @@ test('配置的 wechat.dbDir 必须原样生效，即使默认目录也有账号
 test('隔离环境可显式关闭 Linux home 自动发现', () => {
   const root = fixture('no-auto');
   const home = path.join(root, 'home');
-  account(path.join(home, '文档', 'xwechat_files'), 'wxid_default_abcd');
+  account(path.join(home, '文档', 'xwechat_files'), 'wxid_test_default_abcd');
   const payload = wechatAccountsPayload(runtime(root), {
     platform: 'linux',
     home,
@@ -76,28 +76,28 @@ test('隔离环境可显式关闭 Linux home 自动发现', () => {
 
 test('四种账号布局与 daemon 保持同一口径', () => {
   const root = fixture('layouts');
-  account(root, 'wxid_standard_aaaa');
+  account(root, 'wxid_test_standard_aaaa');
   const nested = path.join(root, 'nested');
-  account(path.join(nested, 'xwechat_files'), 'wxid_nested_bbbb');
+  account(path.join(nested, 'xwechat_files'), 'wxid_test_nested_bbbb');
   const directRoot = path.join(root, 'direct-root');
-  const directAccount = path.join(directRoot, 'direct');
+  const directAccount = path.join(directRoot, 'wxid_test_direct_ijkl');
   account(path.dirname(directAccount), path.basename(directAccount));
-  const directStorage = path.join(root, 'storage', 'wxid_storage_cccc', 'db_storage');
+  const directStorage = path.join(root, 'storage', 'wxid_test_storage_cccc', 'db_storage');
   fs.mkdirSync(directStorage, { recursive: true });
-  assert.deepEqual(scanWechatAccounts(root).map((item) => item.account), ['wxid_standard_aaaa']);
-  assert.deepEqual(scanWechatAccounts(nested).map((item) => item.account), ['wxid_nested_bbbb']);
-  assert.deepEqual(scanWechatAccounts(directAccount).map((item) => item.account), ['direct']);
-  assert.deepEqual(scanWechatAccounts(directStorage).map((item) => item.account), ['wxid_storage_cccc']);
+  assert.deepEqual(scanWechatAccounts(root).map((item) => item.account), ['wxid_test_standard_aaaa']);
+  assert.deepEqual(scanWechatAccounts(nested).map((item) => item.account), ['wxid_test_nested_bbbb']);
+  assert.deepEqual(scanWechatAccounts(directAccount).map((item) => item.account), ['wxid_test_direct_ijkl']);
+  assert.deepEqual(scanWechatAccounts(directStorage).map((item) => item.account), ['wxid_test_storage_cccc']);
 });
 
 test('Linux 刷新只读扫描并写 accounts.json，不启动 Windows Python 桥', async () => {
   const root = fixture('refresh');
   const home = path.join(root, 'home');
-  account(path.join(home, '文档', 'xwechat_files'), 'wxid_refresh_abcd');
+  account(path.join(home, '文档', 'xwechat_files'), 'wxid_test_refresh_abcd');
   const app = runtime(root);
   fs.mkdirSync(app.config.paths.dataDir, { recursive: true });
   fs.writeFileSync(path.join(app.config.paths.dataDir, 'accounts.json'), JSON.stringify({
-    accounts: [{ account: 'wxid_refresh_abcd', nick: '既有昵称' }],
+    accounts: [{ account: 'wxid_test_refresh_abcd', nick: '既有昵称' }],
   }));
   const out = await refreshWechatAccounts(app, 3000, { platform: 'linux', home });
   assert.equal(out.ok, true);
@@ -105,7 +105,7 @@ test('Linux 刷新只读扫描并写 accounts.json，不启动 Windows Python �
   const cacheFile = path.join(app.config.paths.dataDir, 'accounts.json');
   const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
   assert.equal(saved.dbDir, path.join(home, '文档', 'xwechat_files'));
-  assert.equal(saved.accounts[0].account, 'wxid_refresh_abcd');
+  assert.equal(saved.accounts[0].account, 'wxid_test_refresh_abcd');
   assert.equal(saved.accounts[0].nick, '既有昵称');
   assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600);
 });
@@ -113,7 +113,7 @@ test('Linux 刷新只读扫描并写 accounts.json，不启动 Windows Python �
 test('Linux 缓存写入失败返回明确错误码', async () => {
   const root = fixture('refresh-error');
   const home = path.join(root, 'home');
-  account(path.join(home, '文档', 'xwechat_files'), 'wxid_refresh_abcd');
+  account(path.join(home, '文档', 'xwechat_files'), 'wxid_test_refresh_abcd');
   const app = runtime(root);
   fs.writeFileSync(app.config.paths.dataDir, 'not-a-directory');
   const out = await refreshWechatAccounts(app, 3000, { platform: 'linux', home });

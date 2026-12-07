@@ -131,18 +131,18 @@ class BridgeLinuxDbTests(unittest.TestCase):
         work = artifact_dir("account-layouts")
 
         standard = work / "standard"
-        (standard / "wxid_standard_abcd" / "db_storage").mkdir(parents=True)
+        (standard / "wxid_test_standard_abcd" / "db_storage").mkdir(parents=True)
         nested = work / "nested"
-        (nested / "xwechat_files" / "wxid_nested_efgh" / "db_storage").mkdir(parents=True)
-        account_dir = work / "wxid_direct_ijkl"
+        (nested / "xwechat_files" / "wxid_test_nested_efgh" / "db_storage").mkdir(parents=True)
+        account_dir = work / "wxid_test_direct_ijkl"
         (account_dir / "db_storage").mkdir(parents=True)
-        storage_dir = work / "wxid_storage_mnop" / "db_storage"
+        storage_dir = work / "wxid_test_storage_mnop" / "db_storage"
         storage_dir.mkdir(parents=True)
 
-        self.assertEqual([a.account for a in find_accounts(standard)], ["wxid_standard_abcd"])
-        self.assertEqual([a.account for a in find_accounts(nested)], ["wxid_nested_efgh"])
-        self.assertEqual([a.account for a in find_accounts(account_dir)], ["wxid_direct_ijkl"])
-        self.assertEqual([a.account for a in find_accounts(storage_dir)], ["wxid_storage_mnop"])
+        self.assertEqual([a.account for a in find_accounts(standard)], ["wxid_test_standard_abcd"])
+        self.assertEqual([a.account for a in find_accounts(nested)], ["wxid_test_nested_efgh"])
+        self.assertEqual([a.account for a in find_accounts(account_dir)], ["wxid_test_direct_ijkl"])
+        self.assertEqual([a.account for a in find_accounts(storage_dir)], ["wxid_test_storage_mnop"])
 
     def test_encrypted_wal_commit_overflow_and_uncommitted_tail(self):
         work = artifact_dir("wal")
