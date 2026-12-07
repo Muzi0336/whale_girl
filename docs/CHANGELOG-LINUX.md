@@ -9,10 +9,13 @@
 - `SHA256SUMS-linux.txt` 只增量维护本次当前版本产物，保留其他安装包校验行，并在复制后核对源文件与目标文件 SHA-256。
 - deb 与 AppImage 均保留 Node 内核、Python bridge、`bridge_linux`、assets、config、docs，并将 `linux/feature-parity.json` 安装到 `/opt/whale-girl/linux/feature-parity.json`。
 - 打包静态接入 `linux/rust` 的 `whale-girl-launcher`，安装到 `/opt/whale-girl/whale-girl-launcher`，并由 `/usr/bin/whale-girl` 导出 `WHALE_APP_ROOT` 后执行。
+- Rust GTK4 原生控制台完成基础批次：直接动态绑定 `libgtk-4.so.1`/`libgobject-2.0.so.0`，不依赖 GTK headers 或 `pkg-config`；提供 10 页导航、权威 76 字段/11 组 Windows settings schema、XDG 路径和 `launcherSnapshot.js` 离线读写，支持 secret 空值不改、浮点/步进与 TextView，并已实测自适应布局与 `G_DEBUG=fatal-criticals` GUI 冒烟。
 - AppImage 只复制 Python bridge 实际需要的 `gi`、`cryptography` 和 `xprop`，并显式部署 GTK3/AT-SPI、Python 扩展、typelib 与 Node/Python ELF 依赖。
 - 打包烟测只在 worktree 的 `artifacts/linux` 工作区内解包，不安装到系统，并实际导入 GI、cryptography、bridge_linux 后检查 Rust launcher、Node、xprop 和运行资源。
 - AppImage 构建前会从 `installer/linux/tools/` 目录校验固定工具校验和，并检查 linuxdeploy、GTK 插件、appimagetool 和 runtime。
 - AppImage 打包已显式部署 GTK4/GIO/GObject 运行库，并准备隔离 Xvfb GUI smoke；当前尚未以实际构建出的包执行该 smoke。
+- 本地开发可使用仓库内 `.tools/gui-smoke` 的解包版 Xvfb/xauth 工具运行 GUI smoke，不安装系统包；这不代表最终包的 GUI 验收已完成。
+- 包已纳入本地插件管理 helper，并准备隔离的 install/list/uninstall smoke；这不代表插件管理 UI、插件市场或最终包验收已经完成。
 
 ### 修复
 
@@ -20,10 +23,10 @@
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
 - `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
-- deb 用户服务已配置 supervisor 启动命令和停止策略（mixed kill、20 秒 stop timeout），但 Rust `--service` 入口接线尚未完成，当前不能作为 headless 自启功能交付。
+- deb 用户服务已配置 supervisor 启动命令和停止策略（mixed kill、20 秒 stop timeout）；Rust `--service` 已接入 supervisor，但 deb 包内及重新登录后的端到端自启仍未验收，当前不能作为已验收的 headless 自启功能交付。
 - Rust core/bridge 现统一由持久的 process supervisor 线程创建，修复 GUI 启动工作线程结束时误触发 `PR_SET_PDEATHSIG`、导致已就绪内核随后退出的问题；controller 退出仍按 bridge、core 顺序回收子进程组，supervisor 回包断连时也会回收已创建的 child。
 - 自定义 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 会持久化到用户 systemd 的 managed drop-in：`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，权限 `0600`；默认路径不生成 drop-in。
-- 在 `--service` 入口完成接线前无法进行端到端自启验收；注销或重新登录后的真实恢复仍需验证，不能仅凭 `systemctl enable` 成功宣称自启完成。
+- `--service` 已接 supervisor；deb 包内、注销或重新登录后的端到端自启恢复仍需验证，不能仅凭 `systemctl enable` 成功宣称自启完成。
 
 ### 修复 · Linux 微信桥账号、游标与私有状态
 
@@ -38,6 +41,7 @@
 
 - 本版本只完成 Linux 原生启动器和打包准备，核心功能尚未完成，未最终打包，不宣称客户端、真机或安装包已验证通过。
 - 当前真实客户端未暴露 AT-SPI 无障碍树，且只读进程内存访问被拒；真实收发尚未验证，认证仍未生成。
+- 插件市场/插件运行时、语音发送以及完整 Windows 功能 parity 尚未完成，当前不能宣称与 Windows 版本等价。
 
 ## 0.1.0
 
