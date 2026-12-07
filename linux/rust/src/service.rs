@@ -2,9 +2,11 @@ use crate::api::ApiClient;
 use crate::paths::Paths;
 use std::error::Error;
 use std::fmt;
+use std::fs;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::os::raw::c_int;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -19,6 +21,9 @@ const SIGKILL: c_int = 9;
 const PR_SET_PDEATHSIG: c_int = 1;
 const SIGINT: c_int = 2;
 const SIG_ERR: usize = usize::MAX;
+const DROPIN_DIR: &str = "systemd/user/whale-girl.service.d";
+const DROPIN_NAME: &str = "90-whale-girl-paths.conf";
+const DROPIN_MARKER: &str = "# Managed by Whale Girl Linux launcher. Contains resolved paths only.";
 
 static SERVICE_STOP: AtomicBool = AtomicBool::new(false);
 
@@ -280,13 +285,20 @@ impl ServiceController {
             ));
         }
         if enabled {
+            self.persist_systemd_autostart_paths(true)?;
             self.set_systemd_paths()?;
+            self.run_systemctl(&["daemon-reload"])?;
             self.run_systemctl(autostart_args(true))?;
+            self.run_systemctl(&["restart", UNIT])?;
             self.wait_for_health()?;
             Ok("已开启开机自启并启动无界面服务（内核和微信桥）".to_owned())
         } else {
             self.stop_bridge()?;
             self.run_systemctl(autostart_args(false))?;
+            let changed = self.persist_systemd_autostart_paths(false)?;
+            if changed {
+                self.run_systemctl(&["daemon-reload"])?;
+            }
             let mut guard = self
                 .processes
                 .lock()
@@ -437,6 +449,28 @@ impl ServiceController {
         );
         let data = format!("WHALE_DATA_HOME={}", self.paths.data_home.to_string_lossy());
         self.run_systemctl(&["set-environment", &config, &data])
+    }
+
+    fn persist_systemd_autostart_paths(&self, enabled: bool) -> Result<bool, ServiceError> {
+        let dropin = self.systemd_dropin_path()?;
+        let defaults = default_whale_paths(&self.environment)?;
+        let custom = !same_path(&self.paths.config_home, &defaults.0)
+            || !same_path(&self.paths.data_home, &defaults.1);
+        if !enabled || !custom {
+            return remove_managed_dropin(&dropin);
+        }
+        let content = format!(
+            "{DROPIN_MARKER}\n[Service]\nEnvironment={}\nEnvironment={}\n",
+            systemd_environment_assignment("WHALE_CONFIG_HOME", &self.paths.config_home)?,
+            systemd_environment_assignment("WHALE_DATA_HOME", &self.paths.data_home)?
+        );
+        write_managed_dropin(&dropin, &content)
+    }
+
+    fn systemd_dropin_path(&self) -> Result<PathBuf, ServiceError> {
+        Ok(systemd_user_config_root(&self.environment)?
+            .join(DROPIN_DIR)
+            .join(DROPIN_NAME))
     }
 
     fn run_systemctl(&self, args: &[&str]) -> Result<(), ServiceError> {
@@ -813,6 +847,136 @@ fn set_environment(environment: &mut Vec<(String, String)>, key: &str, value: &s
     environment.push((key.to_owned(), value.to_owned()));
 }
 
+fn environment_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    env.iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+}
+
+fn default_whale_paths(env: &[(String, String)]) -> Result<(PathBuf, PathBuf), ServiceError> {
+    let home = environment_value(env, "HOME")
+        .ok_or_else(|| ServiceError::new("缺少 HOME，无法判断 systemd drop-in 是否需要写入"))?;
+    let home = PathBuf::from(home);
+    Ok((
+        home.join(".config/whale-girl"),
+        home.join(".local/share/whale-girl"),
+    ))
+}
+
+fn systemd_user_config_root(env: &[(String, String)]) -> Result<PathBuf, ServiceError> {
+    if let Some(value) = environment_value(env, "XDG_CONFIG_HOME") {
+        let path = PathBuf::from(value);
+        if !path.is_absolute() {
+            return Err(ServiceError::new(
+                "XDG_CONFIG_HOME 必须是绝对路径，拒绝写入不确定位置",
+            ));
+        }
+        return Ok(path);
+    }
+    let home = environment_value(env, "HOME")
+        .ok_or_else(|| ServiceError::new("缺少 HOME，无法定位 systemd --user 配置目录"))?;
+    Ok(PathBuf::from(home).join(".config"))
+}
+
+fn systemd_environment_assignment(key: &str, path: &Path) -> Result<String, ServiceError> {
+    let value = path.to_string_lossy();
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character.is_control() {
+            return Err(ServiceError::new(format!(
+                "{key} 包含换行或控制字符，拒绝写入 systemd drop-in"
+            )));
+        }
+        match character {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '%' => escaped.push_str("%%"),
+            other => escaped.push(other),
+        }
+    }
+    Ok(format!("\"{key}={escaped}\""))
+}
+
+fn write_managed_dropin(path: &Path, content: &str) -> Result<bool, ServiceError> {
+    if let Ok(metadata) = fs::symlink_metadata(path) {
+        if metadata.file_type().is_symlink() {
+            return Err(ServiceError::new(format!(
+                "拒绝覆盖 systemd drop-in 符号链接：{}",
+                path.display()
+            )));
+        }
+        let current = fs::read_to_string(path)
+            .map_err(|error| ServiceError::new(format!("读取 systemd drop-in 失败：{error}")))?;
+        if !current.starts_with(DROPIN_MARKER) {
+            return Err(ServiceError::new(format!(
+                "systemd drop-in 已存在且不属于鲸鲸，拒绝覆盖：{}",
+                path.display()
+            )));
+        }
+        if current == content {
+            return Ok(false);
+        }
+    }
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| ServiceError::new("systemd drop-in 路径没有父目录"))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| ServiceError::new(format!("创建 systemd drop-in 目录失败：{error}")))?;
+    let temporary = parent.join(format!(
+        ".{DROPIN_NAME}.tmp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default()
+    ));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temporary)
+        .map_err(|error| {
+            ServiceError::new(format!("创建 systemd drop-in 临时文件失败：{error}"))
+        })?;
+    file.write_all(content.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|error| ServiceError::new(format!("写入 systemd drop-in 失败：{error}")))?;
+    drop(file);
+    fs::rename(&temporary, path)
+        .map_err(|error| ServiceError::new(format!("提交 systemd drop-in 失败：{error}")))?;
+    Ok(true)
+}
+
+fn remove_managed_dropin(path: &Path) -> Result<bool, ServiceError> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| ServiceError::new(format!("读取 systemd drop-in 失败：{error}")))?;
+    if metadata.file_type().is_symlink() {
+        return Err(ServiceError::new(format!(
+            "拒绝删除 systemd drop-in 符号链接：{}",
+            path.display()
+        )));
+    }
+    let current = fs::read_to_string(path)
+        .map_err(|error| ServiceError::new(format!("读取 systemd drop-in 失败：{error}")))?;
+    if !current.starts_with(DROPIN_MARKER) {
+        return Err(ServiceError::new(format!(
+            "systemd drop-in 不属于鲸鲸，拒绝删除：{}",
+            path.display()
+        )));
+    }
+    fs::remove_file(path)
+        .map_err(|error| ServiceError::new(format!("删除 systemd drop-in 失败：{error}")))?;
+    if let Some(parent) = path.parent() {
+        let _ = fs::remove_dir(parent);
+    }
+    Ok(true)
+}
+
 fn systemd_error(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr).trim().to_owned();
     if text.is_empty() {
@@ -1141,6 +1305,149 @@ mod tests {
             autostart_args(false),
             &["disable", "--now", "whale-girl.service"]
         );
+    }
+
+    #[test]
+    fn custom_autostart_paths_use_a_persistent_managed_dropin() {
+        let root =
+            std::env::temp_dir().join(format!("whale-service-dropin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let paths = Paths {
+            app_root: root.join("app"),
+            config_home: root.join("custom config/鲸鲸"),
+            data_home: root.join("custom data/鲸鲸"),
+        };
+        fs::create_dir_all(&paths.app_root).unwrap();
+        let env = vec![
+            (
+                "HOME".to_owned(),
+                root.join("home").to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_CONFIG_HOME".to_owned(),
+                root.join("xdg-config").to_string_lossy().into_owned(),
+            ),
+        ];
+        let controller = controller_for_test(&paths, env, test_timings());
+        let dropin = controller.systemd_dropin_path().unwrap();
+
+        assert!(controller.persist_systemd_autostart_paths(true).unwrap());
+        let content = fs::read_to_string(&dropin).unwrap();
+        assert!(content.starts_with(DROPIN_MARKER));
+        assert!(content.contains("WHALE_CONFIG_HOME="));
+        assert!(content.contains("WHALE_DATA_HOME="));
+        assert!(!content.contains("API_KEY"));
+        assert_eq!(
+            fs::metadata(&dropin).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(!controller.persist_systemd_autostart_paths(true).unwrap());
+        assert!(controller.persist_systemd_autostart_paths(false).unwrap());
+        assert!(!dropin.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_paths_do_not_create_a_dropin() {
+        let root = std::env::temp_dir().join(format!(
+            "whale-service-default-dropin-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let paths = Paths {
+            app_root: root.join("app"),
+            config_home: home.join(".config/whale-girl"),
+            data_home: home.join(".local/share/whale-girl"),
+        };
+        fs::create_dir_all(&paths.app_root).unwrap();
+        let env = vec![("HOME".to_owned(), home.to_string_lossy().into_owned())];
+        let controller = controller_for_test(&paths, env, test_timings());
+        let dropin = controller.systemd_dropin_path().unwrap();
+        assert!(!controller.persist_systemd_autostart_paths(true).unwrap());
+        assert!(!dropin.exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn autostart_enable_and_disable_manage_the_dropin_symmetrically() {
+        let root = std::env::temp_dir().join(format!(
+            "whale-service-autostart-dropin-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let paths = Paths {
+            app_root: root.join("app"),
+            config_home: root.join("custom/config"),
+            data_home: root.join("custom/data"),
+        };
+        fs::create_dir_all(&paths.app_root).unwrap();
+        fs::create_dir_all(&paths.data_home).unwrap();
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let order = root.join("systemctl.log");
+        let ready = root.join("ready");
+        let order_value = order.to_string_lossy().into_owned();
+        let ready_value = ready.to_string_lossy().into_owned();
+        executable(
+            &bin.join("systemctl"),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"{order_value}\"\ncase \"$2\" in enable|restart) touch \"{ready_value}\" ;; esac\nexit 0\n"
+            ),
+        );
+        let health = HealthServer::start(&paths, None, 4242, ready);
+        fs::write(
+            paths.data_home.join("server-port.txt"),
+            health.port.to_string(),
+        )
+        .unwrap();
+        let env = vec![
+            (
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", bin.display()),
+            ),
+            (
+                "HOME".to_owned(),
+                root.join("home").to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_CONFIG_HOME".to_owned(),
+                root.join("xdg").to_string_lossy().into_owned(),
+            ),
+            ("WHALE_USE_SYSTEMD".to_owned(), "1".to_owned()),
+        ];
+        let controller = controller_for_test(&paths, env, test_timings());
+        let dropin = controller.systemd_dropin_path().unwrap();
+
+        controller.set_autostart(true).unwrap();
+        assert!(dropin.exists());
+        controller.set_autostart(false).unwrap();
+        assert!(!dropin.exists());
+        let rows = fs::read_to_string(&order).unwrap();
+        assert_eq!(
+            rows.lines().collect::<Vec<_>>(),
+            vec![
+                "set-environment",
+                "daemon-reload",
+                "enable",
+                "restart",
+                "disable",
+                "daemon-reload",
+            ]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn systemd_environment_escaping_covers_specifiers_quotes_and_backslashes() {
+        let path = Path::new("/tmp/a b/quote\"slash\\percent%/鲸鲸");
+        let line = systemd_environment_assignment("WHALE_CONFIG_HOME", path).unwrap();
+        assert_eq!(
+            line,
+            "\"WHALE_CONFIG_HOME=/tmp/a b/quote\\\"slash\\\\percent%%/鲸鲸\""
+        );
+        let control = Path::new("/tmp/bad\npath");
+        assert!(systemd_environment_assignment("WHALE_DATA_HOME", control).is_err());
     }
 
     #[test]
