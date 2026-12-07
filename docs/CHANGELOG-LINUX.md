@@ -15,7 +15,7 @@
 - AppImage 构建前会从 `installer/linux/tools/` 目录校验固定工具校验和，并检查 linuxdeploy、GTK 插件、appimagetool 和 runtime。
 - AppImage 打包已显式部署 GTK4/GIO/GObject 运行库，并准备隔离 Xvfb GUI smoke；当前尚未以实际构建出的包执行该 smoke。
 - 本地开发可使用仓库内 `.tools/gui-smoke` 的解包版 Xvfb/xauth 工具运行 GUI smoke，不安装系统包；这不代表最终包的 GUI 验收已完成。
-- 包已纳入本地插件管理 helper，并准备隔离的 install/list/uninstall smoke；这不代表插件管理 UI、插件市场或最终包验收已经完成。
+- 本地插件管理后端已支持本地 ZIP `install`/`list`/`uninstall`、权限 grant 和 plugins settings；市场下载、可信签名安装和主题激活明确未实现，原生插件 UI 与最终包尚未验收。
 
 ### 修复
 
@@ -35,6 +35,7 @@
 - Linux daemon 的 webhook token 语义与 Windows 对齐：配置缺少 `gateway.wechat.inboundToken` 时使用本地默认值，显式 `""`/`null` 仍拒绝启动，不会把显式空值静默改成默认 token。
 - Linux daemon 按微信 PID 实际打开的数据目录选择账号，多账号无法唯一证明时拒绝猜测；数据库轮询先判断消息是否新于游标，再过滤本人、非文本和系统消息，避免旧消息让游标倒退后重复触发 webhook。
 - 桥接 state/outbox 使用同目录随机临时文件、`O_EXCL|O_NOFOLLOW`、`0600` 创建后原子替换；heartbeat 和数据库轮询失败只记录稳定的 HTTP status、API path 或错误 code，不输出 token、账号、会话 ID 或正文。
+- Linux 桥账号布局、刷新和 DB 多分片回归统一使用 `wxid_test_*` 合成账号，避免隐私门禁把测试 fixture 误判为真实微信账号。
 - 真实 AT-SPI 收发、通用会话发送目标和方向识别仍未通过真机验收；默认自动发送保持关闭，不能把当前 filehelper 测试路径当作 Win 功能等价。
 
 ### 其他
