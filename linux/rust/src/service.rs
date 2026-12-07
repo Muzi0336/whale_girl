@@ -104,7 +104,7 @@ impl ServiceController {
     }
 
     pub fn healthy(&self) -> bool {
-        self.online() && self.health_pid().is_ok()
+        self.observed_health().is_ok()
     }
 
     pub fn core_running(&self) -> bool {
@@ -177,12 +177,7 @@ impl ServiceController {
                 "systemd 模式下微信桥由无界面服务托管，GUI 不重复启动",
             ));
         }
-        if !self.online() {
-            return Err(ServiceError::new(
-                "内核配置身份与本次 XDG 路径不一致，不能启动微信桥",
-            ));
-        }
-        let health_pid = self.health_pid().map_err(|error| {
+        let health_pid = self.observed_health().map_err(|error| {
             ServiceError::new(format!("内核尚未通过健康检查，不能启动微信桥：{error}"))
         })?;
         let _ = health_pid;
@@ -384,8 +379,8 @@ impl ServiceController {
                 )));
             }
             let expected_pid = self.owned_core_pid();
-            match (self.online(), self.health_pid()) {
-                (true, Ok(pid)) if expected_pid.is_none() || expected_pid == Some(pid) => {
+            match self.observed_health() {
+                Ok(pid) if expected_pid.is_none() || expected_pid == Some(pid) => {
                     return Ok(pid);
                 }
                 _ if Instant::now() >= deadline => {
@@ -404,9 +399,18 @@ impl ServiceController {
         }
     }
 
-    fn health_pid(&self) -> Result<u32, ServiceError> {
-        let response = self
+    fn observed_health(&self) -> Result<u32, ServiceError> {
+        let api = self
             .api
+            .bind_verified()
+            .map_err(|error| ServiceError::new(error.to_string()))?;
+        let config = api
+            .get("/api/config")
+            .map_err(|error| ServiceError::new(error.to_string()))?;
+        if !config_matches_paths(&config, &self.paths) {
+            return Err(ServiceError::new("内核配置身份与本次 XDG 路径不一致"));
+        }
+        let response = api
             .get("/healthz")
             .map_err(|error| ServiceError::new(error.to_string()))?;
         let service_ok = response.get("service").and_then(|value| value.as_str())

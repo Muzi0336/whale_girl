@@ -130,6 +130,18 @@ pub struct ApiClient {
     timeout: Duration,
 }
 
+pub struct BoundApi<'a> {
+    client: &'a ApiClient,
+    port: u16,
+}
+
+impl BoundApi<'_> {
+    pub fn get(&self, path: &str) -> Result<Value, ApiError> {
+        self.client
+            .request_unchecked_at("GET", path, None, self.client.timeout, self.port)
+    }
+}
+
 impl ApiClient {
     /// Low-level fixed-URL client. Callers using `new` own workspace identity
     /// verification; production Linux code should use `from_paths`.
@@ -159,7 +171,8 @@ impl ApiClient {
         }
     }
 
-    pub fn for_data_home(data_home: impl AsRef<Path>) -> Self {
+    #[cfg(test)]
+    fn for_data_home(data_home: impl AsRef<Path>) -> Self {
         Self {
             endpoint: Endpoint {
                 host: "127.0.0.1".to_owned(),
@@ -192,6 +205,15 @@ impl ApiClient {
     pub fn verify_workspace(&self) -> Result<(), ApiError> {
         let port = self.effective_port()?;
         self.verify_workspace_at(port, self.timeout)
+    }
+
+    /// Pin a sequence of calls to the port whose workspace identity was just
+    /// verified. Later changes to server-port.txt cannot mix two kernels into
+    /// one health decision.
+    pub fn bind_verified(&self) -> Result<BoundApi<'_>, ApiError> {
+        let port = self.effective_port()?;
+        self.verify_workspace_at(port, self.timeout)?;
+        Ok(BoundApi { client: self, port })
     }
 
     fn verify_workspace_at(&self, port: u16, timeout: Duration) -> Result<(), ApiError> {
@@ -737,6 +759,51 @@ mod tests {
             format!("http://127.0.0.1:{next_port}")
         );
         second.join().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bound_api_keeps_identity_and_health_on_the_same_verified_port() {
+        let root = temp_root("bound-port");
+        let paths = Paths {
+            app_root: root.join("app"),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+        };
+        fs::create_dir_all(&paths.data_home).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let port_file = paths.data_home.join(SERVER_PORT_FILE);
+        fs::write(&port_file, port.to_string()).unwrap();
+        let config = format!(
+            "{{\"ok\":true,\"configFile\":\"{}\",\"settingsFile\":\"{}\"}}",
+            paths.config_file().display(),
+            paths.data_home.join("settings.json").display()
+        );
+        let handle = thread::spawn(move || {
+            for index in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                let body = if request.starts_with("GET /healthz ") {
+                    r#"{"ok":true,"up":true,"service":"whale-girl","pid":42}"#.to_owned()
+                } else {
+                    config.clone()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                if index == 1 {
+                    fs::write(&port_file, "1").unwrap();
+                }
+            }
+        });
+        let client = ApiClient::from_paths(&paths);
+        let api = client.bind_verified().unwrap();
+        api.get("/api/config").unwrap();
+        assert_eq!(api.get("/healthz").unwrap()["pid"], 42);
+        handle.join().unwrap();
         let _ = fs::remove_dir_all(root);
     }
 
