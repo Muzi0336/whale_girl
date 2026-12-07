@@ -2,7 +2,7 @@
 
 # 🐋 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
+[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
@@ -14,8 +14,16 @@
 
 所有操作都在一个 Windows 启动器里完成。浏览器不再提供控制台；`127.0.0.1:8787` 只给启动器和桥接调用本地 HTTP API。
 
-> **想直接使用？** 到 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe`。
+> **想直接使用？** 到 [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 下载 `whale-girl-*-setup.exe`。
 > 安装包已带 Node.js、Python 3.12 和 .NET 10 桌面运行时，装完不用再补依赖。
+
+---
+
+## 项目近况 · 2026 年 12 月 7 日
+
+鲸鲸的主仓库已迁到 [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl)。这里保存了恢复后的 4.3.0 源码和目前能找回的 Git 历史。
+
+[4.99.99 Windows 预览版](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 提供现有的安装程序和 SHA-256 校验文件。旧插件市场可能暂时无法访问，已有兼容 ZIP 的用户可在「插件市场 → 从本地安装」导入。
 
 ---
 
@@ -40,7 +48,7 @@
 
 ## 安装与首次启动
 
-1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe` 并运行。
+1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 下载 `whale-girl-*-setup.exe` 并运行。
 2. 打开桌面上的 **鲸鲸** 快捷方式。
 3. 在启动器「设置」里选择模型服务商，填入 API Key。
 4. 打开「微信桥接」，选择账号，点右上角「启动」。
@@ -162,7 +170,7 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 
 ## 下载
 
-安装包只从 **GitHub Releases** 下载：<https://github.com/Banan1cee/whale_girl/releases>。校验值与验证命令见 [`DOWNLOAD.md`](DOWNLOAD.md)。
+安装包只从 **GitHub Releases** 下载：<https://github.com/whalegirl12/whale_girl/releases>。校验值与验证命令见 [`DOWNLOAD.md`](DOWNLOAD.md)。
 
 ## 代码签名
 
