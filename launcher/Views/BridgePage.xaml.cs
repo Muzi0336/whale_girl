@@ -640,6 +640,24 @@ namespace WhaleLauncher.Views
             }
         }
 
+        private async void OnImageFetchChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading || !CmbImageFetch.IsEnabled || CmbImageFetch.SelectedValue is not string mode) return;
+            CmbImageFetch.IsEnabled = false;
+            try
+            {
+                var saved = await PatchAsync(new Dictionary<string, object>
+                {
+                    ["wechat"] = new Dictionary<string, object> { ["imageFetchMode"] = mode }
+                });
+                if (!saved && e.RemovedItems.Count > 0) CmbImageFetch.SelectedItem = e.RemovedItems[0];
+            }
+            finally
+            {
+                CmbImageFetch.IsEnabled = true;
+            }
+        }
+
         // ── 账号与发送（原「设置 → 微信 · 账号与发送」，归位到本页）────
         private async void OnSaveManualAccount(object sender, RoutedEventArgs e)
         {
