@@ -26,7 +26,7 @@
 - 不写入微信数据库。
 - 不注入微信进程、不 ptrace、不远程线程，也不写 `/proc/<pid>/mem`。
 - 允许只读 `/proc/<pid>/mem`，仅用于扫描候选 SQLCipher 密钥并通过页 1 HMAC 验证；原始内存不落盘。
-- 默认只扫描 `com.Tencent.WCDB.Config.Cipher` 附近窗口；诊断时可显式设置 `WHALE_MEMORY_SCAN_FULL=1` 做全量扫描。
+- 默认验证客户端 SHA-256 匹配的 CipherConfig 对象、十六进制和盐邻域候选，并保留 `com.Tencent.WCDB.Config.Cipher` 附近二进制扫描；诊断时可显式设置 `WHALE_MEMORY_SCAN_FULL=1` 扩大二进制扫描。
 - 解密快照写入 `WHALE_DATA_HOME` / XDG runtime 下 `0700` 目录，不使用 `/tmp`。
 - daemon 默认 `WHALE_LINUX_BRIDGE_SEND=0`，不会自动点击发送。只有显式设为 `1`
   且 AT-SPI 结构、标题、草稿、前台窗口和缩放坐标全部通过时才进入发送。
@@ -43,6 +43,9 @@
 可用 `--max-mib 4096` 显式增加（范围 64–8192）；按 4 MiB 块读取，不一次分配整个预算。
 `scanComplete` 仅表示已读取所有可读映射，不代表所有缓存格式或候选来源均已覆盖。
 `scan.candidateStrategy` 说明当前验证十六进制、已知数据库盐附近及标记附近二进制候选。
+另外，官方客户端二进制 SHA-256 为 `a1ca2063839833af48b15f1f9042399c71425fa37a369a4b50d7010b70fe2018`
+时启用只读 CipherConfig 对象布局（详细依据见 `docs/linux-wcdb-layout.md`）。
+不匹配时报告 `configProfile=unavailable`；对象读取不调用微信函数，不保存原始或解码后的缓冲区。
 盐附近候选逐字节检查，累计最多验证 32768 个；达到上限明确报告，不将形状匹配当作密钥。
 `[vvar]` / `[vvar_vclock]` 特殊内核数据映射不参与扫描；其他读失败按 errno 汇总。
 

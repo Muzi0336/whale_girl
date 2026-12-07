@@ -23,6 +23,7 @@ from typing import Optional
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .paths import db_cache_root, secure_dir
+from .wcdb_config import load_profile, scan_config_objects
 
 PAGE_SZ = 4096
 RESERVE_SZ = 80
@@ -254,6 +255,10 @@ def scan_process_memory(
     found: dict[str, bytes] = {}
     remaining = max(0, int(max_bytes))
     regions = _readable_regions(pid)
+    try:
+        profile = load_profile(pid)
+    except (OSError, ValueError):
+        profile = None
     stats = diagnostics if diagnostics is not None else {}
     stats.update(bytesRead=0, regionsTotal=len(regions), regionsVisited=0,
                  readErrors=0, markerHits=0, hexCandidates=0,
@@ -261,7 +266,10 @@ def scan_process_memory(
                  readableBytes=sum(end - start for start, end in regions),
                  budgetBytes=remaining,
                  regionOrder='heap-anonymous-writable-first',
-                 candidateStrategy='hex-salt-nearby-and-marker-nearby-binary',
+                 candidateStrategy='fingerprinted-config-hex-salt-and-marker',
+                 configProfile='linux-4.1.13.29-a1ca2063' if profile else 'unavailable',
+                 configObjects=0, configBlobs=0, configReadErrors=0,
+                 configBytesRead=0, configObjectLimitReached=False,
                  excludedMappingKinds=['[vvar]', '[vvar_vclock]'],
                  saltHits=0, saltCandidates=0, saltCandidateLimitReached=False,
                  readErrorCodes={})
@@ -271,6 +279,14 @@ def scan_process_memory(
     except OSError as exc:
         raise RuntimeError(f"无法只读打开微信进程内存：{exc}") from exc
     try:
+        def read_config(address, size):
+            if not any(start <= address and address + size <= end for start, end in regions):
+                return None
+            try:
+                return os.pread(fd, size, address)
+            except OSError:
+                return None
+
         chunk_size = 4 * 1024 * 1024
         overlap = 64 * 1024
         covered = 0
@@ -294,6 +310,12 @@ def scan_process_memory(
                 remaining -= len(chunk)
                 stats['bytesRead'] += len(chunk)
                 stats['hexCandidates'] += sum(1 for _ in HEX_KEY_PATTERN.finditer(chunk))
+                unresolved = {rel: page for rel, page in pages.items() if rel not in found}
+                if profile and not stats['configObjectLimitReached']:
+                    found.update(scan_config_objects(
+                        chunk, cursor, profile, read_config,
+                        lambda decoded: scan_hex_keys(decoded, unresolved), stats,
+                    ))
                 unresolved = {rel: page for rel, page in pages.items() if rel not in found}
                 found.update(scan_hex_keys(chunk, unresolved))
                 unresolved = {rel: page for rel, page in pages.items() if rel not in found}

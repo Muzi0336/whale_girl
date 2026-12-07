@@ -132,6 +132,24 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_encoded_linux_config_key_passes_real_page_hmac(self):
+        from bridge_linux.wcdb_config import ConfigProfile, CONFIG_MASK, scan_config_objects
+        key, salt = os.urandom(32), os.urandom(16)
+        page = encrypt_page(key, header_only_database(), 1, salt)
+        plain = b"x'" + (key + salt).hex().encode() + b"'"
+        encoded = bytes(v ^ CONFIG_MASK[i % len(CONFIG_MASK)] for i, v in enumerate(plain))
+        profile = ConfigProfile(0x10004000)
+        header = bytearray(0xb0)
+        struct.pack_into('<Q', header, 0, profile.vtable)
+        struct.pack_into('<QQ', header, 0x18, 0x20000000, len(encoded))
+        memory = {0x40000000: bytes(header), 0x20000000: encoded}
+        stats = {}
+        result = scan_config_objects(bytes(header), 0x40000000, profile,
+                                     lambda address, size: memory.get(address),
+                                     lambda decoded: scan_hex_keys(decoded, {'fixture.db': page}), stats)
+        self.assertEqual(result, {'fixture.db': key})
+        self.assertEqual(scan_hex_keys(encoded, {'fixture.db': page}), {})
+
     def test_salt_nearby_binary_key_is_verified_without_alignment(self):
         key, salt = os.urandom(32), os.urandom(16)
         page = encrypt_page(key, header_only_database(), 1, salt)
