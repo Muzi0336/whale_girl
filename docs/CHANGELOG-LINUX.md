@@ -23,6 +23,14 @@
 - 自定义 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 会持久化到用户 systemd 的 managed drop-in：`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，权限 `0600`；默认路径不生成 drop-in。
 - 在 `--service` 入口完成接线前无法进行端到端自启验收；注销或重新登录后的真实恢复仍需验证，不能仅凭 `systemctl enable` 成功宣称自启完成。
 
+### 修复 · Linux 微信桥账号、游标与私有状态
+
+- Linux 账号 API 在 `wechat.dbDir` 未配置时会自动发现 `~/文档/xwechat_files` 等明确候选；配置值始终优先。Node 与 Python daemon 统一支持标准账号目录、嵌套 `xwechat_files`、直填账号目录和直填 `db_storage` 四种布局。
+- Linux「刷新账号」改为纯目录只读扫描，不再启动 Windows Python 桥、不启动或重启微信、不读取内存昵称；`accounts.json` 以初始 `0600` 的独占临时文件原子替换，失败返回明确错误码。Windows 仍保留原扫描流程。
+- Linux daemon 按微信 PID 实际打开的数据目录选择账号，多账号无法唯一证明时拒绝猜测；数据库轮询先判断消息是否新于游标，再过滤本人、非文本和系统消息，避免旧消息让游标倒退后重复触发 webhook。
+- 桥接 state/outbox 使用同目录随机临时文件、`O_EXCL|O_NOFOLLOW`、`0600` 创建后原子替换；heartbeat 和数据库轮询失败只记录稳定的 HTTP status、API path 或错误 code，不输出 token、账号、会话 ID 或正文。
+- 真实 AT-SPI 收发、通用会话发送目标和方向识别仍未通过真机验收；默认自动发送保持关闭，不能把当前 filehelper 测试路径当作 Win 功能等价。
+
 ### 其他
 
 - 本版本只完成 Linux 原生启动器和打包准备，核心功能尚未完成，未最终打包，不宣称客户端、真机或安装包已验证通过。
