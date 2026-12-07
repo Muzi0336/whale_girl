@@ -58,6 +58,10 @@
 不尝试 AES 解密；逻辑范围内的零页和任何非零页认证失败仍拒绝。
 WAL 快照按最后已认证提交帧的数据库页数截断，不按物理预分配长度扩展。
 页面认证失败会报告页号；SQLite 错误只报告枚举及已知分类，不输出原始错误文本。
+验收保留全部数据库的 `ok`，并单独报告 `messageReadReady` 和 `filehelperReadVerified`。
+常驻桥只排除明确的 contact/favorite/message FTS 搜索索引，消息主表仍执行原有
+完整性检查；缺少会话库或消息主库密钥时拒绝准备监听快照。
+FTS tokenizer 缺失不等于消息主表不可读，也不表示搜索功能已完成。
 找到所有数据库密钥会提前结束扫描，`scan.stopReason=all_database_keys_verified`，
 此时 `scanComplete=false` 仅表示无需继续遍历剩余映射。
 

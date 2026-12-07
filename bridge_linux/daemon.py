@@ -15,12 +15,14 @@ from pathlib import Path
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .db import (
     Account,
+    bridge_snapshot_keys,
     decrypt_account,
     find_accounts,
     read_messages,
     read_sessions,
     refresh_account,
     scan_process_memory,
+    message_database_paths,
 )
 from .paths import bridge_outbox_file, bridge_state_file, config_file, kernel_base_url, secure_dir
 from .settings import inbound_token
@@ -545,8 +547,10 @@ def run() -> int:
     workdir: Path | None = None
     permission_code = ""
     try:
-        keys = scan_process_memory(pid, account, marker_only=True)
+        keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
         if keys:
+            if 'session/session.db' not in keys or not message_database_paths(keys):
+                raise RuntimeError('database_required_keys_missing')
             workdir = decrypt_account(account, keys)
     except RuntimeError as exc:
         permission_code = "memory_permission_denied" if "Permission" in str(exc) or "权限" in str(exc) else "database_key_unavailable"

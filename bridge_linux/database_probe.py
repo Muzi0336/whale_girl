@@ -8,7 +8,8 @@ import sqlite3
 import struct
 from pathlib import Path
 
-from .db import PAGE_SZ, _page_hmac_valid, decrypt_database, decrypt_page, merge_wal
+from .db import (PAGE_SZ, SEARCH_INDEX_DATABASES, _page_hmac_valid, decrypt_database,
+                 decrypt_page, merge_wal, message_database_paths)
 
 
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
@@ -24,6 +25,7 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
               'snapshotStorage': 'anonymous-memory'}
     if not hasattr(os, 'memfd_create'):
         return {**result, 'reason': 'anonymous_memory_unavailable'}
+    passed_paths = set()
     for relative, key in keys.items():
         descriptor = None
         connection = None
@@ -95,6 +97,7 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
             result['filehelperTextRows'] += sum(int(r[0] or 0) == 1 and bool(r[2]) for r in rows)
             result['filehelperSendersResolved'] += sum(r[1] in senders for r in rows)
             result['passed'] += 1
+            passed_paths.add(relative)
         except ValueError:
             result['failures'].append({'database': relative, 'reason': 'snapshot_limit'})
         except (OSError, RuntimeError, sqlite3.Error) as exc:
@@ -117,5 +120,18 @@ def verify_databases(account, keys: dict[str, bytes]) -> dict:
             if descriptor is not None:
                 os.close(descriptor)
     result['ok'] = bool(keys) and result['passed'] == len(keys)
+    shards = message_database_paths(keys)
+    result['messageReadReady'] = (
+        'session/session.db' in passed_paths and bool(shards) and shards <= passed_paths
+    )
+    result['filehelperReadVerified'] = (
+        result['messageReadReady'] and result['filehelperTextRows'] > 0
+        and result['filehelperRowsChecked'] == result['filehelperSendersResolved']
+    )
+    result['optionalSearchIndexIssues'] = [
+        failure for failure in result['failures']
+        if failure['database'] in SEARCH_INDEX_DATABASES
+        and failure['reason'] in {'fts_tokenizer_unavailable', 'sqlite_module_unavailable'}
+    ]
     result['reason'] = 'database_snapshots_verified' if result['ok'] else 'database_verification_failed'
     return result

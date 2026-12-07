@@ -132,6 +132,63 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_bridge_does_not_load_custom_tokenizer_indexes(self):
+        from bridge_linux.db import bridge_snapshot_keys, message_database_paths
+        keys = {
+            'session/session.db': b'session', 'message/message_0.db': b'message',
+            'contact/contact.db': b'contact', 'contact/contact_fts.db': b'contact-index',
+            'favorite/favorite_fts.db': b'favorite-index', 'message/message_fts.db': b'message-index',
+        }
+        self.assertEqual(set(bridge_snapshot_keys(keys)), {
+            'session/session.db', 'message/message_0.db', 'contact/contact.db',
+        })
+        self.assertEqual(message_database_paths(keys), {'message/message_0.db'})
+        self.assertEqual(message_database_paths(['message/message_fts.db', 'message/message_0.db.bad']), set())
+
+    def test_missing_fts_tokenizer_does_not_hide_verified_message_readiness(self):
+        from bridge_linux import database_probe
+        from bridge_linux.db import Account
+        work = artifact_dir('message-readiness')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        key, salt = os.urandom(32), os.urandom(16)
+        keys = {'session/session.db': key, 'message/message_0.db': key, 'favorite/favorite_fts.db': key}
+        for rel in keys:
+            path = storage / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(encrypt_page(key, header_only_database(), 1, salt))
+
+        def fake_connection(kind):
+            connection = mock.Mock()
+            def execute(sql, *args):
+                response = mock.Mock()
+                if sql == 'PRAGMA quick_check':
+                    if kind == 'fts':
+                        raise sqlite3.OperationalError('no such tokenizer: fixture')
+                    response.fetchall.return_value = [('ok',)]
+                elif 'sqlite_master' in sql:
+                    response.__iter__ = mock.Mock(return_value=iter(
+                        [('SessionTable',)] if kind == 'session' else [(database_probe.FILEHELPER_TABLE,)]
+                    ))
+                elif 'count(*)' in sql:
+                    response.fetchone.return_value = (7,)
+                elif 'SELECT local_type' in sql:
+                    response.fetchall.return_value = [(1, 1, 'fixture message')]
+                elif 'SELECT rowid' in sql:
+                    response.__iter__ = mock.Mock(return_value=iter([(1,)]))
+                return response
+            connection.execute.side_effect = execute
+            return connection
+
+        with mock.patch.object(database_probe.sqlite3, 'connect', side_effect=[
+            fake_connection('session'), fake_connection('message'), fake_connection('fts'),
+        ]):
+            result = database_probe.verify_databases(Account(work, 'wxid_test_probe'), keys)
+        self.assertFalse(result['ok'])
+        self.assertTrue(result['messageReadReady'])
+        self.assertTrue(result['filehelperReadVerified'])
+        self.assertEqual(result['optionalSearchIndexIssues'][0]['database'], 'favorite/favorite_fts.db')
+        self.assertEqual(result['sessionRows'], 7)
+
     def test_database_probe_accepts_unused_zero_tail_and_preserves_source(self):
         from bridge_linux.database_probe import verify_databases
         from bridge_linux.db import Account

@@ -34,6 +34,18 @@ HEX_KEY_PATTERN = re.compile(rb"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{96}|[0-9a-fA-F]{6
 WAL_HEADER_SZ = 32
 WAL_FRAME_SZ = 24 + PAGE_SZ
 DB_ROOT_NAMES = ("xwechat_files", "WeChat Files", "xwechat_files_data")
+SEARCH_INDEX_DATABASES = frozenset({
+    'contact/contact_fts.db', 'favorite/favorite_fts.db', 'message/message_fts.db',
+})
+
+
+def bridge_snapshot_keys(keys: dict[str, bytes]) -> dict[str, bytes]:
+    """The message listener queries base tables, not custom-tokenizer indexes."""
+    return {rel: key for rel, key in keys.items() if rel not in SEARCH_INDEX_DATABASES}
+
+
+def message_database_paths(paths) -> set[str]:
+    return {rel for rel in paths if re.fullmatch(r'message/message_\d+\.db', rel)}
 
 
 def _pbkdf2(passwd: bytes, salt: bytes, iterations: int) -> bytes:
