@@ -33,7 +33,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             import ctypes
             if not ctypes.windll.shell32.IsUserAnAdmin():
                 G.log_warn('[!] 当前不是管理员：如果微信也是管理员运行的，零焦点发送会用不了（UIPI）。')
-                G.log('    启动器本身以管理员运行，桥接继承同一权限；命令行手动跑请用管理员终端。')
+                G.log('    桥接继承启动器权限。微信以普通权限运行时，双击启动器即可。')
         except Exception:
             pass
         if any((ord(ch) > 127 for ch in G.ROOT)):
@@ -103,24 +103,19 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             except Exception as _wxlog_err:
                 G.log_warn('关闭 wechatauto 文件日志失败 type=%s' % type(_wxlog_err).__name__)
             _here = G.os.path.dirname(G.os.path.abspath(__file__))
-            if _here not in G.sys.path:
-                G.sys.path.insert(0, _here)
-            G.os.environ.setdefault('WHALE_STEPLOG', '1')
+            _compat = G.os.path.join(_here, 'compat')
+            for _path in (_here, _compat):
+                if _path not in G.sys.path:
+                    G.sys.path.insert(0, _path)
+            # 这里不再默认打开 WHALE_STEPLOG：每步耗时日志只给排查卡死用，
+            # 常开会把诊断日志刷满。步骤名与耗时始终记在 _STEP 里，
+            # 看门狗真卡住时照样能报出停在哪一步；要逐步日志时自己设这个环境变量。
             G.boot('应用 uia_compat 补丁')
             try:
                 import uia_compat
                 G.boot('uia_compat.apply() = %r' % (uia_compat.apply(),))
             except Exception as _compat_err:
-                try:
-                    import importlib.util as _ilu
-                    _spec = _ilu.spec_from_file_location('uia_compat', G.os.path.join(G.ROOT, 'examples', 'uia_compat.py'))
-                    _mod = _ilu.module_from_spec(_spec)
-                    G.sys.modules['uia_compat'] = _mod
-                    _spec.loader.exec_module(_mod)
-                    _mod.apply()
-                    G.boot('uia_compat 已按文件路径加载并生效')
-                except Exception:
-                    G.boot('uia_compat 未生效: %r' % (_compat_err,))
+                G.boot('uia_compat 未生效: %r' % (_compat_err,))
             G.boot('应用 moment_compat 补丁')
             try:
                 import moment_compat
@@ -170,6 +165,7 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
             hit = G.resolve_account_dir(self.db_dir, self.acct) if self.db_dir else ''
             if not hit:
                 G.log('')
+                G.agent_diagnostics.Flow(G.log).record('wechat', 'startup', 'failed', 'WECHAT_SELECTED_ACCOUNT_NOT_FOUND')
                 G.log('✗ 找不到微信账号 %s。' % G.safe_id(self.acct))
                 G.log('  这台机器上现有账号：%s' % ('、'.join(G.safe_id(x) for x in self.acct_dirs) or '（一个都没有）'))
                 G.log('  去启动器「微信桥接」页点一下账号卡，或把 config.json 的')
@@ -261,6 +257,8 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
         self.UIA_CACHE = {'u': None}
         self.BG_STATS = {'tried': 0, 'ok': 0, 'last': '', 'lastAt': 0.0, 'disabled': False, 'treeFails': 0, 'cooldownUntil': 0.0}
         self.sticker_draft_quarantine = {}
+        self.PAT_LAST = {}
+        self.PAT_SENT = {}
         self.sticker_headers = {'x-bot-token': self.token, 'x-whale-bridge': '1'}
         self.sticker_base = self.bot_url.rsplit('/webhook', 1)[0]
         if not G.wait_for_server(self.bot_url, timeout=30):

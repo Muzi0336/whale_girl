@@ -35,7 +35,7 @@
 - 一个已登录的微信 4.x 账号，建议使用小号
 - 一个模型 API Key：DeepSeek、智谱 GLM、硅基流动、通义千问、豆包、OpenCode，或任何 OpenAI 兼容接口
 - 可选：Ollama 或其他本地 OpenAI 兼容服务
-- 微信 UI 自动化需要管理员权限
+- 微信和鲸鲸需以同一级别权限运行。使用手机控制时，双击正常打开两个程序。
 - **安装到纯英文路径**，例如 `D:\whale-girl`；路径里有中文可能导致微信自动化失败
 
 ## 安装与首次启动
@@ -58,7 +58,7 @@
 | 朋友圈 | 读取当前账号本地缓存；支持手动点赞、评论和复制文案 |
 | 日记 | 每天最多一篇，保存到 `data/diary/YYYY/MM-DD.md` |
 | 语音 | 收到的语音先转文字（DeepSeek ASR 或阿里云百炼）；可选 BreezeBlue、MiniMax、硅基流动发语音 |
-| 联网 | 可选 DeepSeek/知乎搜索 API，失败自动回退本地 Bing + 360；B 站/微博热搜、头条热榜和链接正文抓取 |
+| 联网 | 官方 `deepseek-flash` 使用内置搜索；其他模型可选 DeepSeek/知乎搜索 API，失败自动回退本地 Bing + 360；B 站/微博热搜、头条热榜和链接正文抓取 |
 | 群管理 | 禁言/解禁、切模型、切语气、清记忆、低电量晚安 |
 | 诊断 | 日志、账号检查、UIA 自检和更新检查都在启动器里 |
 
@@ -88,9 +88,12 @@
 
 ## 文档
 
+下表是当前文档入口。重复的功能说明已合并；旧版规划、审计快照及协作规则副本已删除，历史源码可通过 Git 记录查询，发布历史保留在 [CHANGELOG](CHANGELOG.md)。
+
 | 文档 | 内容 |
 | --- | --- |
 | [`设置说明.md`](设置说明.md) | 全部配置项和管理员命令 |
+| [`人设打包与分享.md`](人设打包与分享.md) | 人设、提示词设置与纯数据打包分享 |
 | [`接入微信.md`](接入微信.md) | 微信桥接、UIA 提权、多开说明 |
 | [`日记功能.md`](日记功能.md) | 日记行为和故障排查 |
 | [`朋友圈实现.md`](朋友圈实现.md) | 朋友圈缓存、读取和手动互动 |
@@ -98,6 +101,10 @@
 | [`维护手册.md`](维护手册.md) | 日志、备份、自救和恢复出厂 |
 | [`架构总览.md`](架构总览.md) | 内核、桥接、启动器和数据流 |
 | [`打包与签名.md`](打包与签名.md) | 构建、打包、签名和发版步骤 |
+| [`插件作者入门.md`](插件作者入门.md) | 给编码 AI 下载官方插件作者 skill |
+| [`插件市场规范.md`](插件市场规范.md) | 安装、授权、来源校验与风险 |
+| [`插件安全检测.md`](插件安全检测.md) | 市场检查与溯源能证明什么 |
+| [`插件下载指南.md`](插件下载指南.md) | 安装、更新、启用和卸载插件 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 完整更新记录 |
 
 ## 目录结构
@@ -132,7 +139,6 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 ├─ installer/                      # Inno Setup（自带编译器）
 ├─ scripts/                        # 构建与维护脚本
 ├─ assets/                         # 人设预设与词库
-├─ examples/                       # 桥接入口与媒体兜底
 ├─ docs/                           # 文档
 ├─ website/                        # 静态官网
 ├─ vendor/                         # 固定版 wechatauto
@@ -160,7 +166,20 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 
 ## 代码签名
 
+4.2.0 预览版的 Windows 启动器和安装包已通过 SignPath 测试签名及安装验证。正式发行签名尚未启用。[查看 GitHub Actions 验证结果](https://github.com/Banan1cee/whale_girl/actions/runs/45573742923)
+
 当前发行包**尚未签名**，Windows 可能提示「未知发布者」；安装前请核对 Release 里的 `SHA256SUMS.txt`。签名策略见 [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md)，隐私政策见 [`PRIVACY.md`](PRIVACY.md)。
+
+## Star 增长曲线
+
+<a href="https://star-history.com/#Banan1cee/whale_girl&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date&theme=dark" />
+    <img alt="Star 增长曲线" src="https://api.star-history.com/svg?repos=Banan1cee/whale_girl&type=Date" width="800" />
+  </picture>
+</a>
+
+图由 [star-history.com](https://star-history.com/#Banan1cee/whale_girl&Date) 按需渲染，随 star 数自动更新，不用重新提交图片；加载不出来时点开站点看同一张曲线。
 
 ## 致谢
 

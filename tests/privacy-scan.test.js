@@ -87,8 +87,8 @@ test('二进制里的调试路径与源码托管链接会被扫出来', () => {
   for(const repo of ['whale_girl','whale_gril'])assert.deepEqual(scanBinaryBuffer(Buffer.from('https://raw.github'+'usercontent.com/Banan1cee/'+repo+'/main/release-manifest.json')),[]);
 });
 
-test('官方 Api 3 目录不误报，其他仓库和相似文件名仍检查', () => {
-  const catalogs = ['index-v3.json', 'index-v4.json', 'index-personas.json'];
+test('官方市场目录不误报，其他仓库和相似文件名仍检查', () => {
+  const catalogs = ['index-v5.json', 'index-personas.json'];
   for (const catalog of catalogs) {
     const official = 'https://raw.github' + 'usercontent.com/Banan1cee/whale-girl-plugins/main/' + catalog;
     for (const encoding of ['utf8', 'utf16le']) {
@@ -98,6 +98,17 @@ test('官方 Api 3 目录不误报，其他仓库和相似文件名仍检查', (
         assert.ok(rulesOf(scanBinaryBuffer(Buffer.from(other, encoding))).includes('源码托管链接（二进制）'));
       }
     }
+  }
+});
+
+test('插件包下载前缀不误报，别的仓库或别的目录仍检查', () => {
+  const official = 'https://raw.github' + 'usercontent.com/Banan1cee/whale-girl-plugins/main/plugins/steam-review/steam-review.zip';
+  for (const encoding of ['utf8', 'utf16le']) {
+    // 启动器重编后这条前缀后面会紧跟别的 UTF-16 字符串，不能被当成泄露
+    assert.deepEqual(scanBinaryBuffer(Buffer.from(official + '\u0d01下一', encoding)), []);
+  }
+  for (const other of [official.replace('Banan1cee', 'someone'), official.replace('/main/', '/secret/')]) {
+    assert.ok(rulesOf(scanBinaryBuffer(Buffer.from(other, 'utf8'))).includes('源码托管链接（二进制）'));
   }
 });
 

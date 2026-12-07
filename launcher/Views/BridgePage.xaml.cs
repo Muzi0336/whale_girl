@@ -35,7 +35,7 @@ namespace WhaleLauncher.Views
         public string Tip { get; set; } = "";
     }
 
-    public partial class BridgePage : UserControl, IRefreshable
+    public partial class BridgePage : UserControl, IRefreshable, IPageSectionHost, IPendingSettings
     {
         private readonly RuntimeSupervisor _sup;
         private readonly ConfigSaver _saver;
@@ -62,6 +62,30 @@ namespace WhaleLauncher.Views
         private bool _loading;
         private bool _configLoaded;
         private DateTime _lastRefresh = DateTime.MinValue;
+
+        // ── 区块元数据（P2）：稳定 ID，标题只给预览/诊断。
+        //    本页是 Grid 行排版（页头 / 微信设置 / 控制台 / 状态条），
+        //    动子元素顺序不会改变 Grid.Row，所以只开放显隐、不开放排序。
+        //    可隐藏的只有桥接控制台这一块「日志」；账号、开关、编码、权限与
+        //    故障状态条都在不可隐藏之内（藏掉会让用户看不到自己正在用的号，
+        //    或看不到为什么发不出去）。 ──
+        private static readonly PageSectionDescriptor[] BridgeSections =
+        {
+            new PageSectionDescriptor("header", "页头与桥接动作", canHide: false, canMove: false),
+            new PageSectionDescriptor("settings", "微信设置", canHide: false, canMove: false),
+            new PageSectionDescriptor("console", "桥接控制台", canHide: true, canMove: false),
+            new PageSectionDescriptor("status", "控制台状态与日志入口", canHide: false, canMove: false),
+        };
+
+        string IPageSectionHost.PageId => "bridge";
+        IReadOnlyList<PageSectionDescriptor> IPageSectionHost.SectionDescriptors => BridgeSections;
+        IReadOnlyList<PageSectionBinding> IPageSectionHost.SectionBindings => new[]
+        {
+            new PageSectionBinding("header", SectionHeader),
+            new PageSectionBinding("settings", SectionSettings),
+            new PageSectionBinding("console", SectionConsole),
+            new PageSectionBinding("status", SectionStatus),
+        };
 
         public BridgePage(RuntimeSupervisor sup)
         {
@@ -354,12 +378,6 @@ namespace WhaleLauncher.Views
             await PickAccountAsync(card.Account, string.IsNullOrEmpty(card.Nick) ? card.Account : card.Nick);
         }
 
-        private async void OnUseAutoAccount(object sender, RoutedEventArgs e)
-        {
-            if (_loading) return;
-            await PickAccountAsync("", "自动（按最近活跃）");
-        }
-
         private async Task PickAccountAsync(string account, string label)
         {
             try
@@ -439,6 +457,8 @@ namespace WhaleLauncher.Views
 
                 var momentsForeground = JsonRead.Bool(JsonRead.Prop(cfg, "moments"), "publishFeatureEnabled");
                 ChkGuard.IsChecked = JsonRead.Bool(wx, "accountGuard");
+                CmbImageFetch.SelectedValue = JsonRead.Str(wx, "imageFetchMode") == "window" ? "window" : "clear";
+                CmbImageFetch.IsEnabled = true;
 
                 var enabled = true;
                 var fallback = true;
@@ -468,6 +488,18 @@ namespace WhaleLauncher.Views
                 CmbSend.SelectedIndex = momentsForeground || !enabled ? 1 : (fallback ? 0 : 2);
                 CmbSend.IsEnabled = !momentsForeground;
                 ForegroundLockHint.Visibility = momentsForeground ? Visibility.Visible : Visibility.Collapsed;
+                // 拍一拍：开关在 features.pat，概率与频率在 pat.*；配置里存 0~1，界面显示 0~100。
+                ChkPat.IsChecked = JsonRead.Bool(JsonRead.Prop(cfg, "features"), "pat");
+                var pat = JsonRead.Prop(cfg, "pat");
+                // 旧配置快照缺少 pat 字段时也要显示内核使用的默认值。
+                if (!TxtPatReply.IsKeyboardFocusWithin)
+                    TxtPatReply.Text = Math.Round(JsonRead.Double(pat, "replyChance", 1) * 100).ToString("0");
+                if (!TxtPatBack.IsKeyboardFocusWithin)
+                    TxtPatBack.Text = Math.Round(JsonRead.Double(pat, "backChance", 1) * 100).ToString("0");
+                if (!TxtPatCooldown.IsKeyboardFocusWithin)
+                    TxtPatCooldown.Text = JsonRead.Int(pat, "cooldownSec", 8).ToString();
+                if (!TxtPatMaxHour.IsKeyboardFocusWithin)
+                    TxtPatMaxHour.Text = JsonRead.Int(pat, "maxPerHour", 0).ToString();
                 _configLoaded = true;
             }
             catch { /* 内核没起 */ }
@@ -477,12 +509,19 @@ namespace WhaleLauncher.Views
             }
         }
 
-        private async Task PatchAsync(IDictionary<string, object> patch)
+        public async Task<bool> SavePendingSettingsAsync()
+        {
+            await _saver.FlushAsync();
+            return true;
+        }
+
+        private async Task<bool> PatchAsync(IDictionary<string, object> patch)
         {
             var res = await _saver.SaveAsync(() => patch);
             SwitchHint.Text = res.Ok
                 ? "已保存，桥接会在几秒内用上新配置。"
                 : "保存失败：" + Api.Message(res);
+            return res.Ok;
         }
 
         private async void OnToggleGuard(object sender, RoutedEventArgs e)
@@ -495,6 +534,56 @@ namespace WhaleLauncher.Views
                     ["accountGuard"] = ChkGuard.IsChecked == true
                 }
             });
+        }
+
+        // ── 拍一拍（原「设置 → 微信 · 拍一拍」，归位到本页）────────────
+        private async void OnTogglePat(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            await PatchAsync(new Dictionary<string, object>
+            {
+                ["features"] = new Dictionary<string, object>
+                {
+                    ["pat"] = ChkPat.IsChecked == true
+                }
+            });
+        }
+
+        private async void OnSavePat(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            if (!TxtPatReply.TryRead(out var reply))
+            {
+                PatHint.Text = TxtPatReply.ErrorText;
+                return;
+            }
+            if (!TxtPatBack.TryRead(out var back))
+            {
+                PatHint.Text = TxtPatBack.ErrorText;
+                return;
+            }
+            if (!TxtPatCooldown.TryRead(out var cooldown))
+            {
+                PatHint.Text = TxtPatCooldown.ErrorText;
+                return;
+            }
+            if (!TxtPatMaxHour.TryRead(out var maxHour))
+            {
+                PatHint.Text = TxtPatMaxHour.ErrorText;
+                return;
+            }
+            await PatchAsync(new Dictionary<string, object>
+            {
+                ["pat"] = new Dictionary<string, object>
+                {
+                    ["replyChance"] = Math.Round(reply / 100.0, 4),
+                    ["backChance"] = Math.Round(back / 100.0, 4),
+                    ["cooldownSec"] = cooldown,
+                    ["maxPerHour"] = maxHour
+                }
+            });
+            PatHint.Text = "已保存：被拍后回话 " + reply + "%，回拍 " + back + "%，间隔 " + cooldown
+                + " 秒，每小时 " + (maxHour == 0 ? "不限" : maxHour + " 次") + "。";
         }
 
         private async void OnSendModeChanged(object sender, SelectionChangedEventArgs e)
@@ -512,6 +601,24 @@ namespace WhaleLauncher.Views
                     }
                 }
             });
+        }
+
+        private async void OnImageFetchChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading || !CmbImageFetch.IsEnabled || CmbImageFetch.SelectedValue is not string mode) return;
+            CmbImageFetch.IsEnabled = false;
+            try
+            {
+                var saved = await PatchAsync(new Dictionary<string, object>
+                {
+                    ["wechat"] = new Dictionary<string, object> { ["imageFetchMode"] = mode }
+                });
+                if (!saved && e.RemovedItems.Count > 0) CmbImageFetch.SelectedItem = e.RemovedItems[0];
+            }
+            finally
+            {
+                CmbImageFetch.IsEnabled = true;
+            }
         }
 
         // ── 账号与发送（原「设置 → 微信 · 账号与发送」，归位到本页）────

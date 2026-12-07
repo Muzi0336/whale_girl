@@ -89,6 +89,21 @@
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 公告：有未读时显示红点数字；点开是历史公告面板 -->
+                    <Button x:Name="BtnNotices" Style="{StaticResource TopBtn}" Width="34" Height="34" Padding="0"
+                            AutomationProperties.Name="公告" Click="OnOpenNotices" ToolTip="公告">
+                        <Grid Width="18" Height="18">
+                            <Path Data="M18 8a6 6 0 0 0-12 0c0 7-3 8-3 8h18s-3-1-3-8 M10.5 20a2 2 0 0 0 3 0"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform" />
+                            <Border x:Name="NoticeDot" MinWidth="16" Height="16" CornerRadius="8" Padding="3,0"
+                                    Background="{DynamicResource Bad}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                    Margin="0,-8,-8,0" Visibility="Collapsed">
+                                <TextBlock x:Name="NoticeDotText" FontSize="9" FontWeight="Bold" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
                     <Button x:Name="BtnTheme" Style="{StaticResource TopBtn}" Width="34" Height="34" Padding="0" AutomationProperties.Name="切换浅色或深色"
                             Click="OnToggleTheme" ToolTip="切换浅色 / 深色">
                         <Grid Width="16" Height="16">
@@ -181,22 +196,32 @@
 
                     <!-- 关于：整个界面的左下角（版本 + 数据目录入口都在这附近，不再占设置一页） -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="12,10,0,0">
-                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,10" />
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,8" />
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                             <Button x:Name="BtnWebsite" Content="官网" Style="{StaticResource Ghost}"
-                                    Padding="9,3" FontSize="11" Click="OnOpenWebsite"
+                                    Padding="8,2" FontSize="10.5" Click="OnOpenWebsite"
                                     ToolTip="在浏览器打开鲸鲸官网（下载、文档与更新说明）" />
                             <Button x:Name="BtnSponsor" Content="赞助" Style="{StaticResource Ghost}"
-                                    Margin="6,0,0,0" Padding="9,3" FontSize="11" Click="OnOpenSponsor"
+                                    Margin="6,0,0,0" Padding="8,2" FontSize="10.5" Click="OnOpenSponsor"
                                     ToolTip="在爱发电支持鲸鲸团队；纯自愿，不影响软件使用" />
-                            <Button x:Name="BtnVersionHistory" Content="历史版本" Style="{StaticResource Ghost}"
-                                    Margin="6,0,0,0" Padding="9,3" FontSize="11" Click="OnOpenVersionHistory"
-                                    ToolTip="查看 GitHub 已公开的 Windows 安装包" />
                         </StackPanel>
-                        <Button x:Name="BtnUpdate" Content="检查更新" Style="{StaticResource Ghost}"
-                                HorizontalAlignment="Left" Padding="9,3" FontSize="11" Margin="0,0,0,2"
-                                Click="OnCheckUpdate"
-                                ToolTip="从 GitHub Release 查有没有新版；只检查，不会自己改动" />
+                        <StackPanel Orientation="Horizontal" Margin="0">
+                            <Button x:Name="BtnUpdate" Content="检查更新" Style="{StaticResource Ghost}"
+                                    Padding="8,2" FontSize="10.5" Margin="0"
+                                    Click="OnCheckUpdate"
+                                    ToolTip="从 GitHub Release 查有没有新版；只检查，不会自己改动" />
+                            <!-- 常驻 Star 入口：状态页那条细条点 × 之后，想支持的人还能从这里进 -->
+                            <Button x:Name="BtnStar" Style="{StaticResource Ghost}" Margin="6,0,0,0"
+                                    Padding="8,2" FontSize="10.5" Click="OnOpenStar"
+                                    ToolTip="在浏览器打开鲸鲸的 GitHub 仓库（顺手点个 Star）">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Data="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3-5.8 3 1.1-6.5L2.6 9.4l6.5-.9z"
+                                          Fill="#F2B33D" Width="11" Height="11" Stretch="Uniform"
+                                          VerticalAlignment="Center" />
+                                    <TextBlock Text="Star" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
 
                     <ListBox x:Name="Nav" Background="Transparent" BorderThickness="0"

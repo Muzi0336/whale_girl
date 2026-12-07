@@ -6,6 +6,10 @@ import re
 import threading
 
 import engine as G
+try:
+    from pat import parse_pat, targets_self, looks_like_pat
+except ImportError:  # 测试里按 bridge.receiver_mixin 导入时走包内相对路径
+    from .pat import parse_pat, targets_self, looks_like_pat
 
 
 # 识别一条媒体最多等多久。长截图会拆成 2~3 段、每段一次看图请求（单次请求超时
@@ -73,7 +77,7 @@ def image_key_note(db, downloader=None):
         cached = False
     if cfg:
         return 'cfgDword 可用（能离线派生）'
-    return 'cfgDword 不可用（只能扫微信进程内存；密钥缓存%s）' % ('有' if cached else '没有')
+    return 'cfgDword 不可用（会尝试新版微信取图兼容路径，必要时限时扫描；密钥缓存%s）' % ('有' if cached else '没有')
 
 
 def image_dir_note(db, path):
@@ -202,7 +206,7 @@ class ReceiverMixin:
             except Exception as _e:
                 G.log('图片密钥扫描护栏没装上（不影响其它识别）：', repr(_e))
             try:
-                from media_fallback import install_media_fallback
+                from compat.media_fallback import install_media_fallback
                 installed = install_media_fallback(dl, self.db, log=G.log, root_names=G.DB_ROOT_NAMES)
                 if installed:
                     G.log('图片目录兜底已就位（%d 处补丁）' % installed)
@@ -226,6 +230,26 @@ class ReceiverMixin:
             if value:
                 ids.add(value)
         return ids
+
+    def _pat_feature_on(self):
+        """features.pat 开关（桥接侧也尊重，关了就和以前一样直接跳过）。"""
+        cfg = getattr(G, 'CURRENT_CONFIG', None) or {}
+        features = cfg.get('features') if isinstance(cfg, dict) else None
+        value = (features or {}).get('pat', True)
+        if isinstance(value, str):
+            return value.strip().lower() not in ('0', 'false', 'off', 'no')
+        return bool(value)
+
+    def _pat_self_names(self, chat=''):
+        """拍一拍提示里「被拍的人」要匹配的名字（人设名/别名/登录昵称）。"""
+        try:
+            return self.self_mention_names(chat)
+        except Exception:
+            names = list(getattr(self, 'aliases', None) or [])
+            nick = str(getattr(self, '_self_nick', '') or '').strip()
+            if nick:
+                names.append(nick)
+            return names
 
     def self_mention_names(self, chat=''):
         """当前「她」在群里可能被 @ 到的名字。
@@ -284,73 +308,130 @@ class ReceiverMixin:
             if not user or lid is None:
                 G.log('图片识别跳过：消息缺会话或消息 id')
                 return ''
-            path = None
+            allow_window_capture = G.IMAGE_FETCH_MODE == 'window'
+            max_bytes = 8 * 1024 * 1024
+            preview_failure = None
+            cache_failure = None
+            cache_read_error = None
+            cache_white_tier = None
             key_missing = False
-            for _attempt in range(4):
-                for _tier in ('full', 'best'):
-                    # 缩略图通常先落盘。重试窗口内只取清晰档，密钥不可用时直接走兜底。
-                    if _tier == 'best' and _attempt < 3 and not key_missing:
-                        break
-                    try:
-                        path = self._get_media().download_image(user, int(lid), tier=_tier, shard=shard)
-                    except Exception as _e:
-                        G.log('图片下载失败（tier=%s）：%r' % (_tier, _e))
-                        path = None
-                        # 密钥取不到时再等也不会变：后面的重试只是白等，直接转界面兜底。
-                        if '密钥' in str(_e):
-                            key_missing = True
-                    if path:
-                        G.log('图片档位：%s → %d KB' % (_tier, G.os.path.getsize(path) // 1024))
-                        _origin = image_dir_note(getattr(self, 'db', None), path)
-                        if _origin and _origin != '当前账号目录':
-                            G.log('图片来源：%s' % _origin)
-                        break
-                if path or key_missing:
-                    break
-                if _attempt < 3:
-                    G.log('图片缓存尚未就绪，等待重试（%d/3）' % (_attempt + 1))
-                    G.time.sleep((0.5, 1.0, 2.0)[_attempt])
-            if key_missing and not path:
-                G.log('图片密钥取不到，跳过缓存重试，直接走界面兜底')
-            raw = b''
-            if path:
-                with open(path, 'rb') as f:
-                    raw = f.read()
-            else:
-                G.log('图片读取失败：已重试；请确认接收端微信已下载图片（消息id=%s，分片=%s）' % (lid, shard))
+            path = None
+
+            def is_white_frame(data):
+                # 一整张白色缓存可能是转码取错画面，不能据此判断用户发的原图。
+                # 查全图像素，保留白底细字、透明图和动画。
                 try:
-                    _key_note = image_key_note(getattr(self, 'db', None), self._get_media())
+                    import io
+                    from PIL import Image
+                except ImportError:
+                    return False
+                try:
+                    with Image.open(io.BytesIO(data)) as image:
+                        if (image.mode not in ('1', 'L', 'RGB', 'RGBA')
+                                or getattr(image, 'is_animated', False) or 'transparency' in image.info):
+                            return False
+                        white = (255, 255)
+                        extrema = image.getextrema()
+                        return extrema == white or extrema == (white,) * len(image.getbands())
+                except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                    return False
+
+            def read_preview():
+                nonlocal preview_failure
+                capture = getattr(self, 'image_ui_fallback', None)
+                data = capture(msg) if callable(capture) else b''
+                preview_failure = msg.pop('_media_fail', None)
+                if data and len(data) <= max_bytes and is_white_frame(data):
+                    preview_failure = '微信窗口截图也只读到纯白画面'
+                    G.log('图片窗口截图只读到纯白画面')
+                    return b''
+                if data:
+                    G.log('图片来源：鲸鲸微信窗口截图')
+                return data
+
+            def read_cache(tier):
+                nonlocal cache_failure, cache_read_error, cache_white_tier, key_missing, path
+                try:
+                    media = self._get_media()
+                    candidate = media.download_image(user, int(lid), tier=tier, shard=shard)
+                except Exception as exc:
+                    G.log('图片下载失败（tier=%s）：%r' % (tier, exc))
+                    key_missing = key_missing or '密钥' in str(exc)
+                    return b''
+                if not candidate:
+                    return b''
+                try:
+                    with open(candidate, 'rb') as stream:
+                        data = stream.read(max_bytes + 1)
+                except OSError as exc:
+                    cache_read_error = type(exc).__name__
+                    G.log('图片缓存暂不可读（tier=%s，%s）' % (tier, cache_read_error))
+                    return b''
+                if len(data) > max_bytes:
+                    cache_failure = '本地图片超过 8 MB'
+                    return b''
+                if data[:4] == b'wxgf':
+                    try:
+                        data = media._wxgf_to_jpg(data)
+                    except Exception as exc:
+                        data = b''
+                        G.log('wxgf 转码异常：', repr(exc))
+                    if not data:
+                        G.log('这张图是 wxgf/HEVC，本机 ffmpeg 没能转出来（请检查桥接启动时的 ffmpeg 状态）')
+                        cache_failure = 'wxgf 转码失败'
+                        return b''
+                if data and is_white_frame(data):
+                    if cache_white_tier is None:
+                        # full/best 返回的文件后缀标明实际选中的 WeChat Auto 缓存档。
+                        stem = G.os.path.splitext(G.os.path.basename(candidate))[0]
+                        cache_white_tier = ('thumb' if tier == 'thumb' or stem.endswith('_thumb')
+                                            else 'original' if stem.endswith('_h') else 'mid')
+                    G.log('图片缓存只读到纯白画面（tier=%s），跳过这份副本' % tier)
+                    return b''
+                if data:
+                    path = candidate
+                    G.log('图片档位：%s → %d KB' % (tier, len(data) // 1024))
+                    origin = image_dir_note(getattr(self, 'db', None), path)
+                    if origin and origin != '当前账号目录':
+                        G.log('图片来源：%s' % origin)
+                return data
+
+            G.log('尝试通过 WeChat Auto 读取本地图片缓存')
+            for attempt, pause in enumerate((0.5, 1.0, 2.0, 0), 1):
+                raw = read_cache('full')
+                if raw or key_missing or cache_failure or cache_white_tier or not pause:
+                    break
+                G.log('图片缓存尚未就绪，等待重试（%d/3）' % attempt)
+                G.time.sleep(pause)
+            if not raw and not cache_white_tier:
+                # 清晰档无法解码或超过大小上限时，直接找缩略图。
+                raw = read_cache('thumb' if cache_failure else 'best')
+            if not raw and cache_white_tier == 'original':
+                raw = read_cache('mid')
+            if not raw and cache_white_tier in ('original', 'mid'):
+                raw = read_cache('thumb')
+            if not raw and allow_window_capture:
+                raw = read_preview()
+            if not raw:
+                if key_missing:
+                    G.log('图片密钥取不到，跳过缓存重试')
+                G.log('图片读取失败：请确认接收端微信已下载图片（消息id=%s，分片=%s）' % (lid, shard))
+                try:
+                    key_note = image_key_note(getattr(self, 'db', None), self._get_media())
                 except Exception:
-                    _key_note = '密钥状态未知'
-                G.log_throttled('img-keys:' + _key_note,
-                                '图片密钥状态：%s；消息id=%s' % (_key_note, lid))
-                # 磁盘取图失败后直接读取已核对的微信预览，不重复等待原图落盘。
-                fallback = getattr(self, 'image_ui_fallback', None)
-                raw = fallback(msg) if callable(fallback) else b''
-                if not raw:
-                    if isinstance(msg, dict):
-                        msg['_media_fail'] = '本地图片解不开，界面兜底也没取到'
-                    return ''
-            if len(raw) > 8 * 1024 * 1024:
+                    key_note = '密钥状态未知'
+                G.log_throttled('img-keys:' + key_note,
+                                '图片密钥状态：%s；消息id=%s' % (key_note, lid))
+                reason = ('本地图片缓存只读到纯白画面' if cache_white_tier
+                          else cache_read_error or cache_failure or '本地缓存未取到图')
+                if allow_window_capture:
+                    reason += '，' + (preview_failure or '微信窗口截图也未取到图')
+                msg['_media_fail'] = reason
+                return ''
+            if len(raw) > max_bytes:
                 G.log('图片太大，跳过')
                 return ''
-            if raw[:4] == b'wxgf':
-                try:
-                    conv = self._get_media()._wxgf_to_jpg(raw)
-                except Exception as _e:
-                    conv = None
-                    G.log('wxgf 转码异常：', repr(_e))
-                if not conv:
-                    G.log('这张图是 wxgf/HEVC，本机 ffmpeg 没能转出来；改走界面兜底（请同时检查桥接启动时的 ffmpeg 状态）')
-                    fallback = getattr(self, 'image_ui_fallback', None)
-                    conv = fallback(msg) if callable(fallback) else b''
-                    if not conv:
-                        if isinstance(msg, dict):
-                            msg['_media_fail'] = 'wxgf 转码失败，界面兜底也没取到'
-                        return ''
-                raw = conv
-                ext = '.jpg'
-            elif raw[:8] == b'\x89PNG\r\n\x1a\n':
+            if raw[:8] == b'\x89PNG\r\n\x1a\n':
                 ext = '.png'
             elif raw[:3] == b'\xff\xd8\xff':
                 ext = '.jpg'
@@ -394,6 +475,7 @@ class ReceiverMixin:
                 G.log('图片预处理跳过（用原图）：', repr(_e))
                 parts = [raw]
             texts = []
+            vision_failure = '图片已取到，视觉模型未返回描述'
             for idx, part in enumerate(parts):
                 prompt = ''
                 if len(parts) > 1:
@@ -404,8 +486,17 @@ class ReceiverMixin:
                 if piece:
                     texts.append(piece)
                 if not data.get('ok', True):
-                    G.log_throttled('img-fail:' + str(data.get('error'))[:40], '第 %d 段识别失败：%s' % (idx + 1, data.get('error')))
+                    code = data.get('code')
+                    if code == 'vision_empty_length':
+                        vision_failure = '图片已取到，视觉模型用完输出预算'
+                    elif code != 'vision_empty_content':
+                        vision_failure = '图片已取到，视觉请求失败'
+                    G.log_throttled('img-fail:' + vision_failure, '第 %d 段识别失败：%s' % (idx + 1, vision_failure))
             text = '\n'.join(texts).strip()
+            if not text:
+                if isinstance(msg, dict):
+                    msg['_media_fail'] = vision_failure
+                return ''
             if len(text) > 1200:
                 text = text[:1200] + '…'
             G.log('图片识别：', G.safe_text(text))
@@ -458,8 +549,17 @@ class ReceiverMixin:
                         and win32gui.IsWindow(hwnd)
                         and win32process.GetWindowThreadProcessId(hwnd)[1] == pid)
 
-            if not account_matches() or win32gui.GetForegroundWindow() != hwnd:
-                G.log('图片预览兜底跳过 reason=account_or_foreground_changed')
+            def ready_for_preview():
+                if not account_matches():
+                    G.log('图片预览兜底跳过 reason=account_changed')
+                    return False
+                if win32gui.GetForegroundWindow() != hwnd:
+                    G.log('图片预览兜底跳过 reason=wechat_not_foreground')
+                    msg['_media_fail'] = '微信目标窗口未在前台'
+                    return False
+                return True
+
+            if not ready_for_preview():
                 return b''
             chat_name = self.display_name(msg.get('username') or '')
             request = build_preview_request(db, msg, chat_name, hwnd, pid)
@@ -476,8 +576,7 @@ class ReceiverMixin:
                     G.log('图片预览兜底跳过 reason=gui_busy')
                     return b''
                 try:
-                    if not account_matches() or win32gui.GetForegroundWindow() != hwnd:
-                        G.log('图片预览兜底跳过 reason=account_or_foreground_changed')
+                    if not ready_for_preview():
                         return b''
                     raw = read_image_via_ui(request, G.log)
                     if raw and not account_matches():
@@ -601,6 +700,12 @@ class ReceiverMixin:
             return ''
 
     def on_message_inner(self, msg, listener):
+        # 拍一拍的解析按需导入：tests/bridge_ast.py 会把函数抽出来在 mock env 里执行，
+        # 模块级 import 在那里是未定义名字；函数内 import 在真实运行时只查一次 sys.modules。
+        try:
+            from pat import looks_like_pat, parse_pat, targets_self
+        except Exception:
+            from .pat import looks_like_pat, parse_pat, targets_self
 
         def media_failed(kind):
             """识别失败补一条能把「哪条、谁的、为什么没回」对上的 error 日志。
@@ -650,6 +755,14 @@ class ReceiverMixin:
                 return
             mtype = msg.get('type') or ''
             content = G.fix_garbled((msg.get('content') or '').strip())
+            # 拍一拍在库里是 appmsg/系统提示，先把「谁拍了谁」解析出来，
+            # 后面的卡片/引用分支才不会把这条当「没有可读正文」丢掉。
+            pat_event = parse_pat(content) if looks_like_pat(mtype, content) else None
+            at_me_pat = False
+            if pat_event is not None:
+                # 用收敛后的「A 拍了拍 B」交给后面的查重/落库/提示词；
+                # 原始 appmsg XML 里没有可读正文，不能留在 content 里。
+                content = pat_event.get('text') or content
             media_placeholder = False
             is_emoji = mtype in ('表情', '动画表情') or (mtype == '图片' and '<emoji' in content)
             if is_emoji:
@@ -692,6 +805,11 @@ class ReceiverMixin:
                 if not content:
                     skipped('引用消息里没有可读内容')
                     return
+            if pat_event is not None:
+                # 拍一拍提示已经收敛成「谁拍了拍谁」的纯文本：置 _quote_parsed
+                # 让下面的卡片分支不再把它当「没有 <url> 的卡片」丢掉，
+                # 同时文本分支也不会把原始 XML 写回 content。
+                _quote_parsed = True
             if not _quote_parsed and mtype not in ('文本', '语音', '图片', '表情', '动画表情'):
                 if '移出群聊' in content or '移出' in content:
                     self.dead_chats.add(username)
@@ -706,7 +824,9 @@ class ReceiverMixin:
                 mt = _re.search('<title>(.*?)</title>', content, _re.S)
                 if mu:
                     title = (mt.group(1).strip() if mt else '')[:60]
-                    content = '分享了一个链接：%s %s' % (title, mu.group(1).strip())
+                    # 分享卡片 XML 会转义 URL 查询参数的 &。
+                    link_url = html.unescape(mu.group(1).strip())
+                    content = '分享了一个链接：%s %s' % (title, link_url)
                 else:
                     skipped('卡片/链接/文件消息没有可读正文（类型=%s）' % (mtype or '未知'))
                     return
@@ -748,13 +868,34 @@ class ReceiverMixin:
             if G.duplicate_guard(username, sender, _guard_text):
                 G.log('跳过重复消息：', G.safe_name(nickname), '：', G.safe_text(content))
                 return
-            if '拍了拍' in content and '<url>' not in content:
-                G.log('跳过拍一拍提示：', G.safe_text(content))
-                return
+            if pat_event is not None:
+                if not self._pat_feature_on():
+                    G.log('拍一拍功能已关闭，跳过：', G.safe_text(pat_event.get('target')))
+                    return
+                # 自己刚拍完别人时，微信也会生成一条「鲸鲸 拍了拍 X」；
+                # 名字没对上（对方给账号设了备注）也不能把它当成对方拍自己。
+                if not is_group and G.time.time() - float(getattr(self, 'PAT_SENT', {}).get(username, 0) or 0) < 15:
+                    G.log('跳过拍一拍提示（刚主动拍过，避免自己拍自己）')
+                    return
+                _pat_names = self._pat_self_names(username)
+                # 自己刚拍完别人时，微信也会生成一条「鲸鲸 拍了拍 X」；
+                # 不拦掉的话私聊里会把自己的动作当成对方拍自己，来回刷。
+                _pat_source = str(pat_event.get('source') or '').strip()
+                if _pat_source and targets_self({'target': _pat_source}, _pat_names):
+                    G.log('跳过拍一拍提示（是我自己拍的）：', G.safe_text(_pat_source))
+                    return
+                if is_group and not targets_self(pat_event, _pat_names):
+                    G.log('跳过拍一拍提示（拍的不是我）：', G.safe_text(pat_event.get('target')))
+                    return
+                at_me_pat = True
+                # 交给模型的是自然语言事件，不是原始引号标题；人设清理也不会把「鲸鲸」抠掉。
+                content = '%s 在微信里拍了拍你' % (_pat_source or nickname)
+                G.log('收到拍一拍：', G.safe_name(_pat_source or nickname),
+                      '→', G.safe_name(pat_event.get('target') or ''))
             _names = self.self_mention_names(username) if is_group else []
             _mention = G.mention.analyze(
                 content, _names, self.display_name(username) if is_group else '')
-            addressed = bool(_mention['addressed'])
+            addressed = bool(_mention['addressed']) or at_me_pat
             _structured = None
             if is_group and '@' in content:
                 # 优先用 source 里的 atuserlist（wxid），昵称改名也不会漏；
@@ -808,6 +949,13 @@ class ReceiverMixin:
                     G.log('引用图片读取：%s' % ('已识别' if description else '未取到或未识别'))
                 content = quote_content_text(quote, description)
             payload = {'chat_id': username, 'chat_type': 'group' if is_group else 'private', 'user_id': sender or 'unknown', 'senderId': sender or 'unknown', 'sender_id': sender or 'unknown', 'senderName': nickname, 'nickname': nickname, 'text': content, 'msg_id': '%s:%s:%s' % (username, msg.get('shard') or '', msg.get('local_id')), 'at_me': addressed, 'mentioned_names': _mentioned_names, 'self_names': _payload_names, 'chat_title': self.display_name(username) if is_group else ''}
+            diag_module = getattr(G, 'agent_diagnostics', None)
+            flow = diag_module.Flow(G.log) if diag_module else None
+            if flow:
+                payload['diagnosticFlowId'] = flow.id
+            if at_me_pat:
+                payload['pat'] = True
+                payload['at_me'] = True
             try:
                 headers = {'x-whale-bridge': '1'}
                 if self.token:
@@ -815,6 +963,8 @@ class ReceiverMixin:
                 # 模型生成耗时由内核控制，桥接不再用 120 秒读超时截断本轮回复。
                 r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers, timeout=(10, None))
                 if r.status_code != 200:
+                    if flow:
+                        flow.record('reply', 'webhook', 'failed', 'KERNEL_HTTP_ERROR')
                     G.CONN_STATE['ok'] = False
                     hint = '桥接 token 不匹配，请核对配置并重启桥接' if r.status_code in (401, 403) else '请查看内核诊断日志'
                     G.log_throttled('webhook-http:' + str(r.status_code), '鲸鲸接口返回 HTTP %s：%s' % (r.status_code, hint))
@@ -844,7 +994,16 @@ class ReceiverMixin:
             if G.CONN_STATE.get('ok') is not True:
                 G.CONN_STATE['ok'] = True
                 G.log('已连上鲸鲸服务：', self.bot_url.rsplit('/webhook', 1)[0])
+            target = self.display_name(username)
+            pat_requested = data.get('pat') is True
+            if pat_requested:
+                # 内核决定用微信「拍一拍」回应：先拍，再按需发正文。
+                # patId 是内核给的回执单号：拍完（无论成败）要用它回 /api/pat/ack，
+                # 内核据此落账每小时额度、并把结果记进「最近做过的事」（BUGS #128）。
+                self.send_pat(target, username, pat_id=str(data.get('patId') or ''))
             if data.get('action') != 'reply' or not data.get('reply'):
+                if pat_requested:
+                    return
                 # 私聊也要留一条：否则“为什么没回”在日志里完全空白。
                 G.log_throttled(
                     'no-reply:%s:%s' % (username, msg.get('local_id')),
@@ -857,7 +1016,6 @@ class ReceiverMixin:
                 G.MOCK_NOTICED['done'] = True
                 G.log('[!] 服务端现在是「演示模式」：没配置 API Key，她回的是内置台词，不是真模型。')
                 G.log('    去启动器「设置」填一把 Key（DeepSeek / 智谱 都行）就会切成真模型。')
-            target = self.display_name(username)
             bubbles = data.get('bubbles')
             if not isinstance(bubbles, list):
                 bubbles = [data['reply']]
@@ -873,7 +1031,9 @@ class ReceiverMixin:
             if data.get('stickerOnly') is True:
                 sticker = data.get('sticker')
                 if G.STICKER_TEST_ON and isinstance(sticker, dict):
-                    self.claim_and_send_sticker(sticker, expected_chat=target, expected_username=username)
+                    result = self.claim_and_send_sticker(sticker, expected_chat=target, expected_username=username)
+                    if flow:
+                        flow.sticker(result)
                 return
             G.log('[delivery] stage=reply chatType=%s bubbles=%d chars=%d' % ('group' if is_group else 'private', len(bubbles), sum((len(x or '') for x in bubbles))))
             first = True
@@ -881,14 +1041,21 @@ class ReceiverMixin:
                 G.log('[voice] stage=decision result=skip reason=error_or_command_reply')
             elif data.get('separateText'):
                 G.log('[voice] stage=decision result=skip reason=separate_text_requested')
-            elif G.voice_reply.choose(G.voice_reply.settings(G.ROOT), content, is_group, G.random.random, log=G.log):
-                spoken = '\n'.join((line.strip() for line in bubbles if line.strip()))
-                if self.send_voice_reply(spoken, target, username):
-                    if isinstance(data.get('sticker'), dict):
-                        self.cancel_reply_sticker(data['sticker'], username)
-                    G.log('[delivery] stage=voice result=handled textFallback=false stickerFallback=false reason=voice_may_have_sent')
-                    return
-                G.log('[voice] stage=delivery result=text_fallback reason=prepare_or_synthesis_failed')
+            else:
+                voice_config, voice_state = G.voice_reply.read_settings(G.ROOT)
+                if flow:
+                    flow.record('voice', 'configuration', 'ready' if voice_state == 'VOICE_ENABLED' else 'skipped', voice_state)
+                voice_options = {'diagnostic': flow.record} if flow else {}
+                if isinstance(data.get('voice'), dict):
+                    voice_options['turn'] = data['voice']
+                if G.voice_reply.choose(voice_config, content, is_group, G.random.random, log=G.log, **voice_options):
+                    spoken = '\n'.join((line.strip() for line in bubbles if line.strip()))
+                    if self.send_voice_reply(spoken, target, username, **voice_options):
+                        if isinstance(data.get('sticker'), dict):
+                            self.cancel_reply_sticker(data['sticker'], username)
+                        G.log('[delivery] stage=voice result=handled textFallback=false stickerFallback=false reason=voice_may_have_sent')
+                        return
+                    G.log('[voice] stage=delivery result=text_fallback reason=prepare_or_synthesis_failed')
             for line in bubbles:
                 if not line:
                     continue
@@ -906,15 +1073,21 @@ class ReceiverMixin:
                     if not line.startswith('@'):
                         line = '@%s %s' % (mention, line)
                 if not self.send_text(line, target, username):
+                    failure = flow.record('text', 'dispatch', 'failed', 'TEXT_SEND_FAILED') if flow else None
                     if isinstance(data.get('sticker'), dict):
-                        self.cancel_reply_sticker(data['sticker'], username)
+                        cancelled = self.cancel_reply_sticker(data['sticker'], username)
+                        if flow:
+                            flow.record('sticker', 'dispatch', 'cancelled' if cancelled else 'unconfirmed',
+                                        'STICKER_STOPPED_AFTER_TEXT_FAILURE', caused_by=failure)
                     G.log('[delivery] stage=text result=failed reason=send_failed remainingBubbles=cancelled stickers=cancelled')
                     return
                 first = False
                 G.time.sleep(0.6)
             _stk = data.get('sticker') or None
             if G.STICKER_TEST_ON and isinstance(_stk, dict):
-                self.claim_and_send_sticker(_stk, expected_chat=target, expected_username=username)
+                result = self.claim_and_send_sticker(_stk, expected_chat=target, expected_username=username)
+                if flow:
+                    flow.sticker(result)
             elif G.STICKER_TEST_ON:
                 G.log('[sticker] stage=delivery result=skip reason=no_job_in_reply')
         except Exception as e:
