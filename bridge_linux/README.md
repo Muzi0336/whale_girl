@@ -49,6 +49,14 @@
 盐附近候选逐字节检查，累计最多验证 32768 个；达到上限明确报告，不将形状匹配当作密钥。
 `[vvar]` / `[vvar_vclock]` 特殊内核数据映射不参与扫描；其他读失败按 errno 汇总。
 
+取得密钥后，可用 `python3 -B -m bridge_linux.key_probe --verify-databases` 做一次性
+数据库验收。该模式逐页验证 HMAC，解密并合并已提交 WAL 到匿名内存文件，
+再将私有快照加载到内存 SQLite 检查 `quick_check`、会话表和文件传输助手消息结构。
+单库快照预算为 256 MiB，仅输出完整性结果和计数；不显示密钥、正文或保存明文数据库文件，
+不把密钥交给常驻桥，不代表普通权限启动器已经获得读取能力。
+找到所有数据库密钥会提前结束扫描，`scan.stopReason=all_database_keys_verified`，
+此时 `scanComplete=false` 仅表示无需继续遍历剩余映射。
+
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
 python3 -B -m bridge_linux --self-check

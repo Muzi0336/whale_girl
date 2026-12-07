@@ -132,6 +132,38 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_database_probe_verifies_encrypted_page_without_plaintext_files(self):
+        from bridge_linux.database_probe import verify_databases
+        from bridge_linux.db import Account
+        work = artifact_dir('anonymous-db-probe')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        storage.mkdir(parents=True)
+        key, salt = os.urandom(32), os.urandom(16)
+        source = storage / 'fixture.db'
+        source.write_bytes(encrypt_page(key, header_only_database(), 1, salt))
+        original = source.read_bytes()
+        result = verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['passed'], 1)
+        self.assertEqual(source.read_bytes(), original)
+        self.assertEqual(list(storage.iterdir()), [source])
+        self.assertFalse(result['plaintextFilesSaved'])
+
+    def test_database_probe_rejects_tampered_later_pages(self):
+        from bridge_linux.database_probe import verify_databases
+        from bridge_linux.db import Account
+        work = artifact_dir('anonymous-db-probe-tampered')
+        storage = work / 'wxid_test_probe' / 'db_storage'
+        storage.mkdir(parents=True)
+        key, salt = os.urandom(32), os.urandom(16)
+        first = encrypt_page(key, header_only_database(), 1, salt)
+        second = bytearray(encrypt_page(key, bytes(PAGE_SZ), 2, salt))
+        second[100] ^= 1
+        (storage / 'fixture.db').write_bytes(first + second)
+        result = verify_databases(Account(work, 'wxid_test_probe'), {'fixture.db': key})
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['failures'], [{'database': 'fixture.db', 'reason': 'page_authentication_failed'}])
+
     def test_encoded_linux_config_key_passes_real_page_hmac(self):
         from bridge_linux.wcdb_config import ConfigProfile, CONFIG_MASK, scan_config_objects
         key, salt = os.urandom(32), os.urandom(16)

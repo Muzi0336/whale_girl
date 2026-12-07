@@ -339,6 +339,11 @@ def scan_process_memory(
                 covered += 1
         stats['budgetExhausted'] = remaining <= 0 and covered < len(regions)
         stats['scanComplete'] = covered == len(regions) and stats['readErrors'] == 0
+        stats['stopReason'] = 'all_database_keys_verified' if len(found) == len(pages) else (
+            'budget_exhausted' if stats['budgetExhausted'] else (
+                'read_errors' if stats['readErrors'] else 'all_regions_visited'
+            )
+        )
     finally:
         os.close(fd)
     return found

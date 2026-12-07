@@ -9,7 +9,7 @@ from .db import db_page_map, find_accounts, scan_process_memory
 from .version_gate import check_client_version
 
 
-def probe(*, max_mib: int = 2048) -> dict:
+def probe(*, max_mib: int = 2048, verify_database_snapshots: bool = False) -> dict:
     if not 64 <= max_mib <= 8192:
         raise ValueError('max_mib must be between 64 and 8192')
     client = check_client_version()
@@ -38,8 +38,15 @@ def probe(*, max_mib: int = 2048) -> dict:
         reason = "scan_incomplete"
     elif not keys and (diagnostics.get('saltCandidateLimitReached') or diagnostics.get('configObjectLimitReached')):
         reason = "candidate_search_limited"
-    return {**result, "ok": bool(keys), "verifiedKeyCount": len(keys),
-            "reason": reason, "scan": diagnostics}
+    result = {**result, "ok": bool(keys), "verifiedKeyCount": len(keys),
+              "reason": reason, "scan": diagnostics}
+    if verify_database_snapshots and keys:
+        from .database_probe import verify_databases
+        result['databases'] = verify_databases(account, keys)
+        if not result['databases']['ok']:
+            result['ok'] = False
+            result['reason'] = 'database_verification_failed'
+    return result
 
 
 def main() -> int:
@@ -49,11 +56,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description='只读检测 Linux 微信密钥可用性，不显示密钥')
     parser.add_argument('--max-mib', type=int, default=2048,
                         help='读取预算 MiB，默认 2048，范围 64–8192；内存按块读取')
+    parser.add_argument('--verify-databases', action='store_true',
+                        help='在匿名内存快照中验证解密、WAL、SQLite 完整性和消息结构')
     args = parser.parse_args()
     if not 64 <= args.max_mib <= 8192:
         parser.error('--max-mib must be between 64 and 8192')
     try:
-        result = probe(max_mib=args.max_mib)
+        result = probe(max_mib=args.max_mib, verify_database_snapshots=args.verify_databases)
     except (RuntimeError, OSError, ValueError):
         result = {"ok": False, "reason": "probe_failed", "keysLogged": False}
     print(json.dumps(result, ensure_ascii=False))
