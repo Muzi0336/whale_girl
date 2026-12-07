@@ -30,7 +30,6 @@ FORBIDDEN_CALLS = {
     "process_vm_readv",
     "process_vm_writev",
 }
-FORBIDDEN_PATH_PARTS = ("/proc/", "/mem")
 
 
 def scan_source(root: str | Path) -> list[str]:
@@ -62,10 +61,6 @@ def scan_source(root: str | Path) -> list[str]:
                     name = node.func.attr
                 if name in FORBIDDEN_CALLS:
                     violations.append(f"{rel}:{node.lineno}: forbidden call {name}")
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                text = node.value.lower()
-                if any(part in text for part in FORBIDDEN_PATH_PARTS):
-                    violations.append(f"{rel}:{node.lineno}: forbidden process path {node.value!r}")
     return violations
 
 

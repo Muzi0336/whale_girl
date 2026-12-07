@@ -8,7 +8,7 @@ from bridge_linux import version_gate
 from bridge_linux import app_control
 from bridge_linux.policy import assert_safe, scan_source
 from bridge_linux.atspi import find_wechat_nodes
-from bridge_linux.db import find_accounts
+from bridge_linux.db import find_accounts, probable_key, scan_buffer
 
 
 class FakeNode:
@@ -98,6 +98,21 @@ class BridgeLinuxTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / "bridge_linux"
         self.assertEqual(scan_source(root), [])
         assert_safe(root)
+
+    def test_read_only_memory_scan_finds_candidate_without_injection(self):
+        key = bytes(range(32))
+        self.assertTrue(probable_key(key))
+        pages = {"message/message_0.db": b"x" * 4096}
+
+        def verifier(candidate, _page):
+            return candidate == key
+
+        self.assertEqual(scan_buffer(b"noiseXXX" + key + b"tail", pages, verifier), {"message/message_0.db": key})
+
+    def test_policy_rejects_memory_write_api(self):
+        root = Path(tempfile.mkdtemp(prefix="whale-linux-policy-"))
+        (root / "evil.py").write_text("WriteProcessMemory(None, None, None, 0, None)\n", "utf-8")
+        self.assertTrue(scan_source(root))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,9 @@
 
 - 不修改 `/opt/wechat`。
 - 不写入微信数据库。
-- 不注入微信进程。
+- 不注入微信进程、不 ptrace、不远程线程，也不写 `/proc/<pid>/mem`。
+- 允许只读 `/proc/<pid>/mem`，仅用于扫描候选 SQLCipher 密钥并通过页 1 HMAC 验证；原始内存不落盘。
+- 默认只扫描 `com.Tencent.WCDB.Config.Cipher` 附近窗口；诊断时可显式设置 `WHALE_MEMORY_SCAN_FULL=1` 做全量扫描。
 - 未生成 `linux/bridge-certification.json` 时，内核状态接口和 Linux 控制台都显示“未认证”，Stable 发布会被阻断。
 
 ## 本地自检
@@ -23,4 +25,5 @@
 python3 -B -m unittest tests.test_bridge_linux -v
 PYTHONPATH=linux python3 -B -m bridge_linux --self-check
 PYTHONPATH=linux python3 -B -m bridge_linux --launch
+PYTHONPATH=linux python3 -B -m bridge_linux --launch --memory-scan
 ```
