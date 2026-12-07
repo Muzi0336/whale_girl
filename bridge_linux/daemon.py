@@ -21,11 +21,12 @@ from .db import (
     refresh_account,
     scan_process_memory,
 )
-from .paths import bridge_state_file, config_file, kernel_base_url, secure_dir
+from .paths import bridge_outbox_file, bridge_state_file, config_file, kernel_base_url, secure_dir
 from .version_gate import check_client_version
 
 STOP = False
 STATE_VERSION = 2
+OUTBOX_VERSION = 1
 ATSPI_TEST_CHAT = "文件传输助手"
 
 
@@ -64,15 +65,15 @@ def load_state(path: Path | None = None) -> dict:
     return state
 
 
-def write_state(state: dict, path: Path | None = None) -> None:
-    target = Path(path or bridge_state_file())
+def _write_private_json(target: Path, payload: dict) -> None:
+    target = Path(target)
     secure_dir(target.parent)
     temporary = target.with_name(target.name + f".{os.getpid()}.tmp")
-    payload = json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True)
+    serialized = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as output:
-            output.write(payload)
+            output.write(serialized)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, target)
@@ -82,6 +83,79 @@ def write_state(state: dict, path: Path | None = None) -> None:
             temporary.unlink()
         except OSError:
             pass
+
+
+def write_state(state: dict, path: Path | None = None) -> None:
+    _write_private_json(Path(path or bridge_state_file()), state)
+
+
+def _outbox_default() -> dict:
+    return {"version": OUTBOX_VERSION, "items": {}}
+
+
+def load_outbox(path: Path | None = None) -> dict:
+    target = Path(path or bridge_outbox_file())
+    if not target.exists():
+        return _outbox_default()
+    try:
+        outbox = json.loads(target.read_text("utf-8"))
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("outbox 无法读取，拒绝回放或重建") from exc
+    if not isinstance(outbox, dict) or outbox.get("version") != OUTBOX_VERSION:
+        raise RuntimeError("outbox 版本或结构无效，拒绝回放或重建")
+    items = outbox.get("items")
+    if not isinstance(items, dict):
+        raise RuntimeError("outbox items 结构无效，拒绝回放或重建")
+    return {"version": OUTBOX_VERSION, "items": items}
+
+
+def write_outbox(outbox: dict, path: Path | None = None) -> None:
+    _write_private_json(Path(path or bridge_outbox_file()), outbox)
+
+
+def outbox_key(source: str, msg_id: str) -> str:
+    return hashlib.sha256(
+        (str(source) + "\0" + str(msg_id)).encode("utf-8")
+    ).hexdigest()
+
+
+def outbox_reply(result: dict) -> dict:
+    bubbles = result.get("bubbles")
+    if not isinstance(bubbles, list):
+        bubbles = [result.get("reply")] if result.get("reply") else []
+    return {
+        "reply": str(result.get("reply") or ""),
+        "bubbles": [str(item) for item in bubbles if isinstance(item, str) and item.strip()],
+    }
+
+
+def put_outbox(
+    outbox: dict,
+    *,
+    source: str,
+    msg_id: str,
+    target: str,
+    result: dict,
+    status: str = "pending",
+) -> str:
+    key = outbox_key(source, msg_id)
+    outbox.setdefault("items", {})[key] = {
+        "source": str(source),
+        "target": str(target or ""),
+        "status": str(status),
+        "reply": outbox_reply(result),
+    }
+    return key
+
+
+def set_outbox_status(outbox: dict, key: str, status: str) -> None:
+    item = outbox.setdefault("items", {}).get(key)
+    if isinstance(item, dict):
+        item["status"] = str(status)
+
+
+def remove_outbox_item(outbox: dict, key: str) -> None:
+    outbox.setdefault("items", {}).pop(str(key), None)
 
 
 def _post(path: str, body: dict, token: str = "", base_url: str | None = None, timeout: float = 120):
@@ -333,6 +407,21 @@ def pending_reply_decision(pending, sender_enabled: bool) -> str:
     return "send" if sender_enabled else "defer"
 
 
+def outbox_record_decision(record, sender_enabled: bool) -> str:
+    if not isinstance(record, dict):
+        return "new"
+    status = str(record.get("status") or "")
+    if status == "uncertain":
+        return "blocked"
+    if status == "sending":
+        return "blocked"
+    if status == "confirmed":
+        return "confirmed"
+    if status == "pending":
+        return "send" if sender_enabled else "defer"
+    return "blocked"
+
+
 def db_chat_owned_by_atspi(username: str, atspi_owns_filehelper: bool) -> bool:
     return bool(atspi_owns_filehelper and str(username or "") == "filehelper")
 
@@ -358,6 +447,7 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     bubbles = result.get("bubbles")
     if not isinstance(bubbles, list):
         bubbles = [result.get("reply")] if result.get("reply") else []
+    sent_any = False
     for bubble in bubbles:
         if not isinstance(bubble, str) or not bubble.strip():
             continue
@@ -370,7 +460,8 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
         if outcome.status == "uncertain":
             return "uncertain"
         if outcome.status not in {"sent"}:
-            return outcome.status
+            return "uncertain" if sent_any else outcome.status
+        sent_any = True
     return "sent"
 
 
@@ -394,6 +485,8 @@ def run() -> int:
         raise RuntimeError("gateway.wechat.inboundToken 为空，拒绝调用本地 webhook")
     state_path = bridge_state_file()
     state = load_state(state_path)
+    outbox_path = bridge_outbox_file()
+    outbox = load_outbox(outbox_path)
     atspi = AtspiWechat()
     sender_enabled = os.environ.get("WHALE_LINUX_BRIDGE_SEND") == "1"
     keys: dict[str, bytes] = {}
@@ -410,8 +503,7 @@ def run() -> int:
         f"db={'ready' if workdir else permission_code or 'unavailable'} send={'enabled' if sender_enabled else 'disabled'}",
         flush=True,
     )
-    pending_replies: dict[str, tuple[str, dict]] = {}
-    uncertain: set[str] = set()
+    outbox_cleanup: list[str] = []
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
@@ -432,7 +524,11 @@ def run() -> int:
             print(f"[bridge] heartbeat failed type={type(exc).__name__}", flush=True)
 
         changed = False
-        atspi_owns_filehelper = atspi_ready and atspi_state.get("currentChat") == ATSPI_TEST_CHAT
+        atspi_owns_filehelper = (
+            workdir is None
+            and atspi_ready
+            and atspi_state.get("currentChat") == ATSPI_TEST_CHAT
+        )
         if atspi_owns_filehelper:
             try:
                 title, messages = atspi.read_current_messages(ATSPI_TEST_CHAT)
@@ -488,9 +584,19 @@ def run() -> int:
                         msg_id = str(message.get("msg_id") or "")
                         if not msg_id:
                             continue
-                        pending = pending_replies.get(msg_id)
-                        if pending is None:
-                            title = ""
+                        key = outbox_key("db", msg_id)
+                        record = outbox.setdefault("items", {}).get(key)
+                        record_decision = outbox_record_decision(record, sender_enabled)
+                        if record_decision == "blocked":
+                            break
+                        if record_decision == "confirmed":
+                            _commit_db_entry(state, username, message)
+                            entry = _db_entry(state, username)
+                            outbox_cleanup.append(key)
+                            changed = True
+                            continue
+                        if record_decision == "new":
+                            title = ATSPI_TEST_CHAT if username == "filehelper" else ""
                             payload = {
                                 "chat_id": username,
                                 "chat_type": "group" if username.endswith("@chatroom") else "private",
@@ -508,25 +614,45 @@ def run() -> int:
                             if result.get("ok") is not True:
                                 raise RuntimeError("webhook business failure")
                             if result.get("action") == "reply" and result.get("reply"):
-                                pending = (title, result)
-                                pending_replies[msg_id] = pending
-                        decision = pending_reply_decision(pending, sender_enabled)
-                        if decision == "defer":
-                            continue
-                        if decision == "send":
-                            if str(pending[0] or "") != ATSPI_TEST_CHAT:
+                                key = put_outbox(
+                                    outbox,
+                                    source="db",
+                                    msg_id=msg_id,
+                                    target=title,
+                                    result=result,
+                                    status="pending",
+                                )
+                                write_outbox(outbox, outbox_path)
+                                record = outbox["items"][key]
+                            if not isinstance(record, dict):
+                                _commit_db_entry(state, username, message)
+                                entry = _db_entry(state, username)
+                                changed = True
                                 continue
-                            status = _send_reply(atspi, pending[0], pending[1])
+                            record_decision = outbox_record_decision(record, sender_enabled)
+                        if record_decision == "defer":
+                            break
+                        if record_decision == "blocked":
+                            break
+                        if record_decision == "send":
+                            if str(record.get("target") or "") != ATSPI_TEST_CHAT:
+                                break
+                            set_outbox_status(outbox, key, "sending")
+                            write_outbox(outbox, outbox_path)
+                            status = _send_reply(atspi, record["target"], record["reply"])
                             if status == "uncertain":
-                                uncertain.add(msg_id)
+                                set_outbox_status(outbox, key, "uncertain")
+                                write_outbox(outbox, outbox_path)
                                 break
                             if status != "sent":
-                                raise RuntimeError(f"reply send failed: {status}")
-                        if msg_id in uncertain:
-                            break
+                                set_outbox_status(outbox, key, "pending")
+                                write_outbox(outbox, outbox_path)
+                                break
+                            set_outbox_status(outbox, key, "confirmed")
+                            write_outbox(outbox, outbox_path)
                         _commit_db_entry(state, username, message)
                         entry = _db_entry(state, username)
-                        pending_replies.pop(msg_id, None)
+                        outbox_cleanup.append(key)
                         changed = True
             except Exception as exc:
                 print(f"[bridge] database poll failed type={type(exc).__name__}", flush=True)
@@ -534,7 +660,12 @@ def run() -> int:
         if changed:
             try:
                 write_state(state, state_path)
+                if outbox_cleanup:
+                    for key in outbox_cleanup:
+                        remove_outbox_item(outbox, key)
+                    write_outbox(outbox, outbox_path)
+                    outbox_cleanup.clear()
             except OSError as exc:
-                print(f"[bridge] state write failed type={type(exc).__name__}", flush=True)
+                print(f"[bridge] state/outbox write failed type={type(exc).__name__}", flush=True)
         time.sleep(2)
     return 0

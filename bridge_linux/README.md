@@ -11,6 +11,9 @@
 - `app_control.py`：拉起微信时强制开启 Qt accessibility，否则主窗口不会进入 AT-SPI 树。
 - `daemon.py`：常驻桥。读 localhost `server-port.txt`，带 token 和
   `x-whale-bridge: 1` 调 webhook；首次启动只建立消息 baseline。
+- webhook 已生成但尚未确认发送的回复写入 XDG 数据目录下的 `0600` outbox：
+  `pending` 可续发，`sending/uncertain` 跨重启保持阻塞且不自动重试，
+  `confirmed` 才推进消息游标。outbox 内容不写日志。
 - `db.py`：只读 SQLCipher/WAL 快照。主库变化时重建，仅 WAL 增长时增量合并；
   增量结果先写临时副本并 `quick_check`，成功后才原子替换。
 - `paths.py`：XDG 数据/配置/运行时路径和 localhost 内核端口解析。

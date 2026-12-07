@@ -104,6 +104,21 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
         _, kwargs = sender.send_text.call_args
         self.assertEqual(kwargs["submit_method"], "auto")
 
+    def test_partial_bubble_failure_is_uncertain_not_replayed(self):
+        sender = mock.Mock()
+        sender.send_text.side_effect = [
+            mock.Mock(status="sent"),
+            mock.Mock(status="not_sent"),
+        ]
+        self.assertEqual(
+            daemon._send_reply(
+                sender,
+                "文件传输助手",
+                {"reply": "ab", "bubbles": ["a", "b"]},
+            ),
+            "uncertain",
+        )
+
     def test_kernel_post_carries_token_and_local_bridge_marker(self):
         opener = FakeOpener(FakeResponse({"ok": True}))
         with mock.patch.object(daemon, "kernel_base_url", return_value="http://127.0.0.1:9999"), \
@@ -121,6 +136,60 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
         path = work / "state.json"
         daemon.write_state({"version": 2, "db": {}, "atspi": {}}, path)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_outbox_round_trip_is_private_and_keeps_pending_reply(self):
+        work = ARTIFACTS / f"outbox-{time.time_ns()}"
+        work.mkdir(parents=True)
+        path = work / "outbox.json"
+        outbox = daemon.load_outbox(path)
+        key = daemon.put_outbox(
+            outbox,
+            source="db",
+            msg_id="peer:message_0.db:7",
+            target="文件传输助手",
+            result={"reply": "answer", "bubbles": ["answer"]},
+        )
+        daemon.write_outbox(outbox, path)
+        loaded = daemon.load_outbox(path)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(loaded["items"][key]["status"], "pending")
+        self.assertEqual(loaded["items"][key]["reply"]["bubbles"], ["answer"])
+
+    def test_uncertain_outbox_survives_reload_and_is_never_auto_retried(self):
+        work = ARTIFACTS / f"outbox-uncertain-{time.time_ns()}"
+        work.mkdir(parents=True)
+        path = work / "outbox.json"
+        outbox = daemon.load_outbox(path)
+        key = daemon.put_outbox(
+            outbox,
+            source="db",
+            msg_id="m1",
+            target="文件传输助手",
+            result={"reply": "x"},
+            status="uncertain",
+        )
+        daemon.write_outbox(outbox, path)
+        loaded = daemon.load_outbox(path)
+        self.assertEqual(daemon.outbox_record_decision(loaded["items"][key], True), "blocked")
+        self.assertEqual(daemon.outbox_record_decision(loaded["items"][key], False), "blocked")
+
+    def test_pending_outbox_defers_when_send_disabled_and_confirmed_never_resends(self):
+        pending = {"status": "pending"}
+        confirmed = {"status": "confirmed"}
+        sending = {"status": "sending"}
+        self.assertEqual(daemon.outbox_record_decision(pending, False), "defer")
+        self.assertEqual(daemon.outbox_record_decision(pending, True), "send")
+        self.assertEqual(daemon.outbox_record_decision(confirmed, True), "confirmed")
+        self.assertEqual(daemon.outbox_record_decision(confirmed, False), "confirmed")
+        self.assertEqual(daemon.outbox_record_decision(sending, True), "blocked")
+
+    def test_corrupt_outbox_fails_closed(self):
+        work = ARTIFACTS / f"outbox-corrupt-{time.time_ns()}"
+        work.mkdir(parents=True)
+        path = work / "outbox.json"
+        path.write_text("{not-json", "utf-8")
+        with self.assertRaises(RuntimeError):
+            daemon.load_outbox(path)
 
     def test_configured_account_must_match_process_opened_database(self):
         from bridge_linux.db import Account

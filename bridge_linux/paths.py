@@ -54,6 +54,10 @@ def bridge_state_file() -> Path:
     return secure_dir(data_home()) / "wechat-linux-bridge-state.json"
 
 
+def bridge_outbox_file() -> Path:
+    return secure_dir(data_home()) / "wechat-linux-bridge-outbox.json"
+
+
 def config_file() -> Path:
     return config_home() / "config.json"
 

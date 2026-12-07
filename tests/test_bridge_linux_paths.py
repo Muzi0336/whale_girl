@@ -46,6 +46,14 @@ class BridgeLinuxPathTests(unittest.TestCase):
         self.assertEqual(root.stat().st_mode & 0o777, 0o700)
         self.assertTrue(str(root).startswith(str(work)))
 
+    def test_outbox_lives_under_xdg_data_home(self):
+        work = ARTIFACTS / f"outbox-path-{time.time_ns()}"
+        work.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"WHALE_DATA_HOME": str(work)}, clear=False):
+            path = paths.bridge_outbox_file()
+        self.assertEqual(path.parent, work)
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+
     def test_non_loopback_kernel_url_is_rejected(self):
         with mock.patch.dict(os.environ, {
             "WHALE_BOT_URL": "http://192.168.1.2:8787",
