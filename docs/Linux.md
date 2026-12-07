@@ -35,8 +35,12 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
 
 deb 的 systemd unit 不再固定写入这两个变量；默认仍按 `HOME`/XDG 解析路径。
 unit 现在启动本机 supervisor，在无 GUI 的用户登录下也能管理内核和微信桥。
-持久 `WHALE_*` 覆盖所需的 EnvironmentFile/drop-in 仍待实现和验证；不能以
-`systemctl enable` 成功作为功能验收，注销或重启后的覆盖稳定性尚未验收。
+自定义 `WHALE_*` 覆盖会写入用户 systemd managed drop-in：
+`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，
+文件权限为 `0600`，默认路径不生成 drop-in。因此 `systemctl --user set-environment`
+不再是唯一持久手段；`enable` 会执行 daemon-reload、enable 和 restart，`disable`
+会对称清理带 managed marker 的 drop-in。注销或重登后的真实恢复仍待端到端验收，
+不能仅凭 `systemctl enable` 成功宣称自启完成。
 
 ## 启停
 

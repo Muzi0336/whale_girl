@@ -20,7 +20,8 @@
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
 - `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
 - deb 用户服务改为启动本机 supervisor，在 headless 登录下托管内核和微信桥；退出时使用 mixed kill，并受 20 秒 stop timeout 限制。
-- 持久 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 覆盖所需的 EnvironmentFile/drop-in 尚未完成验证，不能宣称注销或重启后覆盖能稳定恢复。
+- 自定义 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 会持久化到用户 systemd 的 managed drop-in：`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，权限 `0600`；默认路径不生成 drop-in。
+- 注销或重新登录后的真实恢复仍需端到端验收，不能仅凭 `systemctl enable` 成功宣称自启完成。
 
 ### 其他
 
