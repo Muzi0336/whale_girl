@@ -19,13 +19,7 @@
 
 ---
 
-## 项目近况 · 2026 年 12 月 7 日
-
-鲸鲸的主仓库已迁到 [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl)。这里保存了恢复后的 4.3.0 源码和目前能找回的 Git 历史。
-
-[4.99.99 Windows 预览版](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 提供现有的安装程序和 SHA-256 校验文件。旧插件市场可能暂时无法访问，已有兼容 ZIP 的用户可在「插件市场 → 从本地安装」导入。
-
----
+## 项目近况 · 2026 年 12 月 7 日\n\n开发者原 GitHub 账号 Banan1cee 被暂停，旧仓库因此暂时无法访问。我们已向 GitHub 提交申诉，具体原因仍待官方确认。目前没有证据表明此事与微信或腾讯有关。\n\n鲸鲸会继续开发，主仓库已迁至 [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl)。这里保留了恢复后的 4.3.0 源码，[4.99.99 Windows 预览版](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)可下载安装程序和 SHA-256 校验文件。旧插件市场可能暂时无法访问，已有兼容 ZIP 的用户可在「插件市场 → 从本地安装」导入。\n\n---
 
 ## 她能做什么
 
