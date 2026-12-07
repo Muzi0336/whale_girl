@@ -21,9 +21,9 @@ Everything is controlled from one Windows launcher. There is no browser UI; `127
 
 ## Project status · December 7, 2026
 
-Whale Girl's main repository has moved to [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl). This repository contains the recovered 4.3.0 source and available Git history.
+The maintainer's original GitHub account, Banan1cee, was suspended, and the old repository became unavailable. An appeal has been submitted to GitHub. The reason for the suspension is still unconfirmed, and there is no evidence linking it to WeChat or Tencent.
 
-The [4.99.99 Windows preview](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) provides the existing installer and its SHA-256 checksum. The old plugin marketplace may be unavailable. If you already have a compatible plugin ZIP, use **Plugin Market → Install from local file**.
+Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12/whale_girl). The recovered 4.3.0 source is available here, and the [4.99.99 Windows preview](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) provides the installer and its SHA-256 checksum. The old plugin marketplace may be unavailable. Compatible plugin ZIP files can still be imported from **Plugin Market → Install from local file**.
 
 ---
 
