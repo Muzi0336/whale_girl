@@ -1,21 +1,27 @@
 # 鲸鲸 Linux 使用说明
 
-## 支持范围
+## 当前形态
 
 - Ubuntu 24.04 x86_64
 - X11 桌面（Wayland 首版仅做基础运行验证）
 - 微信 Linux 官方客户端 `4.1.13.29`
 
-Linux 使用独立的 GTK4 + PyGObject 控制台，不启动 WebUI；内核仍复用
-`server.js` 与回环 `/api/*`。
+Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`。内核仍复用
+`server.js` 与回环 `/api/*`，不启动 WebUI。当前 Rust UI 尚未完成，也尚未最终打包；
+现有 Python GTK4 入口继续随包保留，供迁移和自检使用。
+
+微信桥当前只有文本发送代码/测试准备。`text-send`、`mention-send` 和接收能力都需要
+真实微信客户端认证；当前没有 mention 发送实现，也未完成真机验收。
 
 ## 安装
 
 两种产物：
 
 - `whale-girl_<版本>_amd64.deb`：安装到 `/opt/whale-girl`，包含桌面入口和
-  systemd user service。
-- `WhaleGirl-<版本>-x86_64.AppImage`：可移值运行，由控制台管理内嵌 Node 子进程。
+  systemd user service。依赖 python3、PyGObject、cryptography、AT-SPI、GTK3/GTK4
+  和 `x11-utils`。
+- `WhaleGirl-<版本>-x86_64.AppImage`：可移植运行，由控制台管理内嵌 Node 子进程。
+  AppImage 内置 Node、Python stdlib、GI/cryptography、xprop 和 GTK3/AT-SPI 运行依赖。
 
 配置和数据遵循 XDG：
 
@@ -23,6 +29,10 @@ Linux 使用独立的 GTK4 + PyGObject 控制台，不启动 WebUI；内核仍�
 - 数据：`~/.local/share/whale-girl/`
 
 可用 `WHALE_CONFIG_HOME`、`WHALE_DATA_HOME` 覆盖。
+
+deb 的 systemd unit 不再固定写入这两个变量；内核默认仍按 `HOME`/XDG 解析路径。
+如果启动器提供 `WHALE_*` 覆盖，Rust launcher 的 `service.rs` 协调层必须把解析后的
+环境显式传给 user service。该 Rust service 集成仍等待 Maxwell 验证，当前不声称已测试通过。
 
 ## 启停
 
@@ -34,13 +44,14 @@ systemctl --user start whale-girl.service
 systemctl --user stop whale-girl.service
 ```
 
-AppImage 和 GTK 控制台都提供启动、停止和重启按钮。deb 默认使用 systemd；
-AppImage 默认使用私有子进程。
+当前桌面入口调用 Rust launcher；Rust UI 完成后由其提供启动、停止和重启入口。
+deb 默认使用 systemd，AppImage 使用包内私有子进程。
 
 ## 微信桥认证
 
 `bridge_linux/` 严格识别微信 `4.1.13.29`，通过 AT-SPI 发送文本，通过只读
-SQLCipher 工具准备消息接收。真实客户端验收完成前不会生成
+SQLCipher 工具准备消息接收。`text-send` 与 `mention-send` 在当前清单中均为
+`certification-required`，只有代码/测试，不代表真机通过。真实客户端验收完成前不会生成
 `linux/bridge-certification.json`，因此：
 
 - `/api/status` 的 `wechatBridge.supported` 为 `false`

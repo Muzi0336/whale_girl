@@ -1,6 +1,33 @@
 # 鲸鲸 Linux 更新记录
 
+## 0.2.0
+
+### 改进
+
+- Linux 打包改为在 `artifacts/linux/build-*` 的唯一工作区准备，构建出的 deb 或 AppImage 会先解包烟测，再复制当前版本产物到发布目录；构建目录成功或失败都保留供诊断。
+- 本地发布默认写入仓库根部 `download/`，也可用 `--out` 显式指定本次输出目录；同一模式的目标文件已存在时保守失败，不覆盖其他安装包。
+- `SHA256SUMS-linux.txt` 只增量维护本次当前版本产物，保留其他安装包校验行，并在复制后核对源文件与目标文件 SHA-256。
+- deb 与 AppImage 均保留 Node 内核、Python bridge、`bridge_linux`、assets、config、docs，并将 `linux/feature-parity.json` 安装到 `/opt/whale-girl/linux/feature-parity.json`。
+- 打包静态接入 `linux/rust` 的 `whale-girl-launcher`，安装到 `/opt/whale-girl/whale-girl-launcher`，并由 `/usr/bin/whale-girl` 导出 `WHALE_APP_ROOT` 后执行。
+- AppImage 只复制 Python bridge 实际需要的 `gi`、`cryptography` 和 `xprop`，并显式部署 GTK3/AT-SPI、Python 扩展、typelib 与 Node/Python ELF 依赖。
+- 打包烟测只在 worktree 的 `artifacts/linux` 工作区内解包，不安装到系统，并实际导入 GI、cryptography、bridge_linux 后检查 Rust launcher、Node、xprop 和运行资源。
+- AppImage 构建前会从 `installer/linux/tools/` 目录校验固定工具校验和，并检查 linuxdeploy、GTK 插件、appimagetool 和 runtime。
+
+### 修复
+
+- Linux 功能一致性清单缺失、JSON 畸形、`features` 非数组、空数组、条目畸形或重复 id 时全部 fail-closed，不再把空清单当作 complete。
+- Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
+- 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
+- `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
+- systemd unit 不再固定 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME`；启动器存在覆盖时必须由 Rust `service.rs` 把解析后的环境传给 service，该集成仍需 Maxwell 验证。
+
+### 其他
+
+- 本版本只完成 Linux 打包准备和 fail-closed 状态修复，Rust UI 尚未完成，未最终打包，不声明客户端、真机或安装包已验证通过。
+
 ## 0.1.0
+
+> 未单独发布，随 0.2.0 发布
 
 ### 新增
 

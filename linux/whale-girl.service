@@ -4,9 +4,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-Environment=WHALE_PACKAGE_VERSION=0.1.0
-Environment=WHALE_CONFIG_HOME=%h/.config/whale-girl
-Environment=WHALE_DATA_HOME=%h/.local/share/whale-girl
+Environment=WHALE_PACKAGE_VERSION=0.2.0
 WorkingDirectory=/opt/whale-girl
 ExecStart=/opt/whale-girl/runtime/node /opt/whale-girl/server.js
 Restart=on-failure

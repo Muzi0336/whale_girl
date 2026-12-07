@@ -2,9 +2,10 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+ARTIFACTS="$ROOT/artifacts/linux"
 MODE=both
 if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-  OUT="$ROOT/artifacts/linux"
+  OUT="$ARTIFACTS"
 else
   OUT="$ROOT/download"
 fi
@@ -24,6 +25,25 @@ case "$MODE" in
   *) echo "--mode must be deb, appimage, or both" >&2; exit 2 ;;
 esac
 
+verify_appimage_tools() {
+  local linuxdeploy="$TOOLS/linuxdeploy-x86_64.AppImage"
+  local gtk_plugin="$TOOLS/linuxdeploy-plugin-gtk"
+  local appimagetool="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
+  local runtime="${APPIMAGE_RUNTIME_FILE:-$TOOLS/runtime-x86_64}"
+  (
+    cd "$TOOLS"
+    sha256sum -c CHECKSUMS.sha256
+  )
+  [[ -x "$linuxdeploy" ]] || { echo "linuxdeploy is missing or not executable: $linuxdeploy" >&2; exit 1; }
+  [[ -x "$gtk_plugin" ]] || { echo "linuxdeploy GTK plugin is missing or not executable: $gtk_plugin" >&2; exit 1; }
+  [[ -x "$appimagetool" ]] || { echo "appimagetool is missing or not executable: $appimagetool" >&2; exit 1; }
+  [[ -f "$runtime" ]] || { echo "AppImage runtime file is missing: $runtime" >&2; exit 1; }
+}
+
+if [[ "$MODE" == appimage || "$MODE" == both ]]; then
+  verify_appimage_tools
+fi
+
 VER=$(node "$ROOT/scripts/platform-version.js" linux | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))')
 NODE_BIN=${WHALE_NODE:-}
 if [[ -z "$NODE_BIN" ]]; then
@@ -34,42 +54,94 @@ if [[ -z "$NODE_BIN" ]]; then
 fi
 [[ -n "$NODE_BIN" && -x "$NODE_BIN" ]] || { echo "node binary not found" >&2; exit 1; }
 
-STAGE=$(mktemp -d "${TMPDIR:-/tmp}/whale-linux-build.XXXXXX")
-trap 'rm -rf "$STAGE"' EXIT
-APP="$STAGE/root/opt/whale-girl"
-mkdir -p "$APP/runtime" "$APP/linux" "$STAGE/root/usr/bin" \
-  "$STAGE/root/usr/share/applications" "$STAGE/root/usr/share/icons/hicolor/scalable/apps" \
-  "$STAGE/root/usr/lib/systemd/user" "$STAGE/root/usr/share/metainfo"
+CARGO_BIN="${CARGO:-$ROOT/.tools/rust/cargo/bin/cargo}"
+if [[ "$CARGO_BIN" != */* ]]; then
+  CARGO_BIN=$(command -v "$CARGO_BIN" || true)
+fi
+if [[ -n "$CARGO_BIN" && "$CARGO_BIN" != /* ]]; then
+  CARGO_BIN=$(cd "$(dirname -- "$CARGO_BIN")" && pwd)/$(basename -- "$CARGO_BIN")
+fi
+RUSTUP_HOME_DIR="${RUSTUP_HOME:-$ROOT/.tools/rust/rustup}"
+CARGO_HOME_DIR="${CARGO_HOME:-$ROOT/.tools/rust/cargo}"
+RUST_MANIFEST="$ROOT/linux/rust/Cargo.toml"
+RUST_BIN_NAME=whale-girl-launcher
+
+mkdir -p "$ARTIFACTS" "$OUT"
+RUN_ID="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+RUN_ROOT=$(mktemp -d "$ARTIFACTS/build-${VER}-${RUN_ID}.XXXXXX")
+echo "Linux package workspace retained: $RUN_ROOT"
+
+BUILD_TMP="$RUN_ROOT/tmpdir"
+BUILD_CACHE="$RUN_ROOT/cache"
+BUILD_CONFIG="$RUN_ROOT/config"
+BUILD_DATA="$RUN_ROOT/data"
+BUILD_OUT="$RUN_ROOT/out"
+APP="$RUN_ROOT/root/opt/whale-girl"
+mkdir -p "$BUILD_TMP" "$BUILD_CACHE" "$BUILD_CONFIG" "$BUILD_DATA" "$BUILD_OUT" \
+  "$APP/runtime" "$APP/linux" "$RUN_ROOT/root/usr/bin" \
+  "$RUN_ROOT/root/usr/share/applications" "$RUN_ROOT/root/usr/share/icons/hicolor/scalable/apps" \
+  "$RUN_ROOT/root/usr/lib/systemd/user" "$RUN_ROOT/root/usr/share/metainfo"
+
+declare -a PLANNED_TARGETS=()
+case "$MODE" in
+  deb) PLANNED_TARGETS+=("whale-girl_${VER}_amd64.deb") ;;
+  appimage) PLANNED_TARGETS+=("WhaleGirl-${VER}-x86_64.AppImage") ;;
+  both)
+    PLANNED_TARGETS+=("whale-girl_${VER}_amd64.deb")
+    PLANNED_TARGETS+=("WhaleGirl-${VER}-x86_64.AppImage")
+    ;;
+esac
+for name in "${PLANNED_TARGETS[@]}"; do
+  if [[ -e "$OUT/$name" ]]; then
+    echo "refusing to overwrite existing package: $OUT/$name" >&2
+    exit 1
+  fi
+done
+
+[[ -x "$CARGO_BIN" ]] || { echo "cargo binary not found: $CARGO_BIN" >&2; exit 1; }
+[[ -f "$RUST_MANIFEST" ]] || { echo "Rust manifest not found: $RUST_MANIFEST" >&2; exit 1; }
+RUST_TARGET_DIR="$RUN_ROOT/rust-target"
+[[ "$RUST_TARGET_DIR" == /* && "$RUST_TARGET_DIR" == "$RUN_ROOT/rust-target" ]] || {
+  echo "Rust target directory must be inside the current build workspace: $RUST_TARGET_DIR" >&2
+  exit 1
+}
+(
+  cd "$ROOT/linux/rust" && \
+  RUSTUP_HOME="$RUSTUP_HOME_DIR" CARGO_HOME="$CARGO_HOME_DIR" CARGO_TARGET_DIR="$RUST_TARGET_DIR" \
+    "$CARGO_BIN" build --release --bin "$RUST_BIN_NAME"
+)
+RUST_BINARY="$RUST_TARGET_DIR/release/$RUST_BIN_NAME"
+[[ -x "$RUST_BINARY" ]] || { echo "Rust launcher binary not found: $RUST_BINARY" >&2; exit 1; }
 
 cp "$NODE_BIN" "$APP/runtime/node"
 chmod 0755 "$APP/runtime/node"
+cp "$RUST_BINARY" "$APP/whale-girl-launcher"
+chmod 0755 "$APP/whale-girl-launcher"
 cp "$ROOT/server.js" "$ROOT/package.json" "$ROOT/LICENSE" "$APP/"
 cp -a "$ROOT/src" "$ROOT/bridge" "$ROOT/assets" "$ROOT/config" "$ROOT/docs" "$APP/"
 cp -a "$ROOT/bridge_linux" "$APP/"
-cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/package.json" "$APP/linux/"
-find "$APP" -type d -name __pycache__ -prune -exec rm -rf {} +
-find "$APP" -type f -name '*.pyc' -delete
-cp "$ROOT/linux/whale-girl.desktop" "$STAGE/root/usr/share/applications/whale-girl.desktop"
-cp "$ROOT/linux/cc.zyyc.whalegirl.linux.metainfo.xml" "$STAGE/root/usr/share/metainfo/cc.zyyc.whalegirl.linux.metainfo.xml"
-cp "$ROOT/linux/whale-girl.service" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
-sed -i "s/WHALE_PACKAGE_VERSION=0.1.0/WHALE_PACKAGE_VERSION=$VER/" "$STAGE/root/usr/lib/systemd/user/whale-girl.service"
-cp "$ROOT/website/whale.svg" "$STAGE/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
+cp -a "$ROOT/linux/whale_gtk" "$ROOT/linux/whale-girl" "$ROOT/linux/package.json" \
+  "$ROOT/linux/feature-parity.json" "$ROOT/linux/README.md" "$APP/linux/"
+find "$APP" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+find "$APP" -depth -type d -name __pycache__ -empty -delete
+cp "$ROOT/linux/whale-girl.desktop" "$RUN_ROOT/root/usr/share/applications/whale-girl.desktop"
+cp "$ROOT/linux/cc.zyyc.whalegirl.linux.metainfo.xml" "$RUN_ROOT/root/usr/share/metainfo/cc.zyyc.whalegirl.linux.metainfo.xml"
+cp "$ROOT/linux/whale-girl.service" "$RUN_ROOT/root/usr/lib/systemd/user/whale-girl.service"
+sed -i "s/^Environment=WHALE_PACKAGE_VERSION=.*/Environment=WHALE_PACKAGE_VERSION=$VER/" "$RUN_ROOT/root/usr/lib/systemd/user/whale-girl.service"
+cp "$ROOT/website/whale.svg" "$RUN_ROOT/root/usr/share/icons/hicolor/scalable/apps/whale-girl.svg"
 
-cat > "$STAGE/root/usr/bin/whale-girl" <<'EOF'
+cat > "$RUN_ROOT/root/usr/bin/whale-girl" <<'EOF'
 #!/usr/bin/env bash
 set -e
 export WHALE_APP_ROOT=${WHALE_APP_ROOT:-/opt/whale-girl}
-export PYTHONPATH="$WHALE_APP_ROOT/linux${PYTHONPATH:+:$PYTHONPATH}"
-exec python3 -m whale_gtk "$@"
+exec "$WHALE_APP_ROOT/whale-girl-launcher" "$@"
 EOF
-chmod 0755 "$STAGE/root/usr/bin/whale-girl"
-
-mkdir -p "$OUT"
+chmod 0755 "$RUN_ROOT/root/usr/bin/whale-girl"
 
 build_deb() {
-  local debroot="$STAGE/deb"
-  rm -rf "$debroot"
-  cp -a "$STAGE/root" "$debroot"
+  local debroot="$RUN_ROOT/deb"
+  local package="$BUILD_OUT/whale-girl_${VER}_amd64.deb"
+  cp -a "$RUN_ROOT/root" "$debroot"
   mkdir -p "$debroot/DEBIAN"
   local bytes
   bytes=$(du -sk "$debroot" | awk '{print $1}')
@@ -81,7 +153,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: Whale Girl
 Installed-Size: $bytes
-Depends: python3 (>= 3.12), python3-gi, gir1.2-gtk-4.0, libgtk-4-1, python3-cryptography
+Depends: python3 (>= 3.12), python3-gi, python3-cryptography, gir1.2-atspi-2.0, gir1.2-gtk-3.0, x11-utils, libatspi2.0-0t64, libgtk-3-0t64, libgtk-4-1, gir1.2-gtk-4.0
 Description: Whale Girl Linux desktop console and local chat kernel
 EOF
   cat > "$debroot/DEBIAN/postinst" <<'EOF'
@@ -93,44 +165,55 @@ fi
 exit 0
 EOF
   chmod 0755 "$debroot/DEBIAN/postinst"
-  dpkg-deb --root-owner-group --build "$debroot" "$OUT/whale-girl_${VER}_amd64.deb"
+  dpkg-deb --root-owner-group --build "$debroot" "$package"
 }
 
 build_appimage() {
-  local appdir="$STAGE/AppDir"
-  rm -rf "$appdir"
-  mv "$STAGE/root" "$appdir"
-  local python_bin python_stdlib
+  local appdir="$RUN_ROOT/AppDir"
+  local package="$BUILD_OUT/WhaleGirl-${VER}-x86_64.AppImage"
+  local python_bin python_stdlib python_version dist_packages pkg_config typelib_dir
+  local dynload_dir gi_lib rust_lib libgtk3 libgdk3 libatspi typelib dynlib
+  local -a deploy_args dynload_args
+  mv "$RUN_ROOT/root" "$appdir"
   python_bin=$(command -v python3)
   python_stdlib=$(python3 - <<'PY'
 import sysconfig
 print(sysconfig.get_path('stdlib'))
 PY
 )
+  python_version=$(python3 - <<'PY'
+import sys
+print(f"{sys.version_info.major}.{sys.version_info.minor}")
+PY
+)
   mkdir -p "$appdir/usr/bin" "$appdir/usr/lib"
   cp -L "$python_bin" "$appdir/usr/bin/python3"
   chmod 0755 "$appdir/usr/bin/python3"
   cp -a "$python_stdlib" "$appdir/usr/lib/"
-  python3 - <<'PY' | while IFS= read -r dir; do
-import site
-for item in site.getsitepackages():
-    print(item)
-PY
-    if [[ -d "$dir" ]]; then
-      local rel="${dir#/usr/}"
-      mkdir -p "$appdir/usr/$(dirname "$rel")"
-      cp -a "$dir" "$appdir/usr/$rel"
-    fi
-  done
-  cat > "$appdir/AppRun" <<'EOF'
+  dist_packages=/usr/lib/python3/dist-packages
+  mkdir -p "$appdir/usr/lib/python3/dist-packages"
+  [[ -d "$dist_packages/gi" ]] || { echo "system python gi package is missing" >&2; exit 1; }
+  [[ -d "$dist_packages/cryptography" ]] || { echo "system python cryptography package is missing" >&2; exit 1; }
+  cp -a "$dist_packages/gi" "$appdir/usr/lib/python3/dist-packages/"
+  cp -a "$dist_packages/cryptography" "$appdir/usr/lib/python3/dist-packages/"
+  find "$appdir/usr/lib/python3/dist-packages/gi" "$appdir/usr/lib/python3/dist-packages/cryptography" \
+    -type f -name '*.pyc' -delete
+  find "$appdir/usr/lib/python3/dist-packages/gi" "$appdir/usr/lib/python3/dist-packages/cryptography" \
+    -depth -type d -name __pycache__ -empty -delete
+  cp /usr/bin/xprop "$appdir/usr/bin/xprop"
+  chmod 0755 "$appdir/usr/bin/xprop"
+  cat > "$appdir/AppRun" <<EOF
 #!/usr/bin/env bash
 set -e
-HERE=$(cd "$(dirname "$0")" && pwd)
-export WHALE_APP_ROOT="$HERE/opt/whale-girl"
-export PYTHONHOME="$HERE/usr"
-export PYTHONPATH="$WHALE_APP_ROOT/linux:$HERE/usr/lib/python3/dist-packages:$HERE/usr/local/lib/python3.12/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
-export PATH="$HERE/usr/bin:$WHALE_APP_ROOT/runtime:$PATH"
-exec "$HERE/usr/bin/whale-girl" "$@"
+HERE=\$(cd "\$(dirname "\$0")" && pwd)
+export WHALE_APP_ROOT="\$HERE/opt/whale-girl"
+export PYTHONHOME="\$HERE/usr"
+export PYTHONPATH="\$WHALE_APP_ROOT:\$WHALE_APP_ROOT/linux:\$HERE/usr/lib/python3/dist-packages"
+export PYTHONNOUSERSITE=1
+export GI_TYPELIB_PATH="\$HERE/usr/lib/girepository-1.0\${GI_TYPELIB_PATH:+:\$GI_TYPELIB_PATH}"
+export LD_LIBRARY_PATH="\$HERE/usr/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
+export PATH="\$HERE/usr/bin:\$WHALE_APP_ROOT/runtime:\$PATH"
+exec "\$HERE/usr/bin/whale-girl" "\$@"
 EOF
   chmod 0755 "$appdir/AppRun"
   ln -sf usr/share/applications/whale-girl.desktop "$appdir/whale-girl.desktop"
@@ -141,18 +224,291 @@ EOF
   local appimagetool="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
   local runtime="${APPIMAGE_RUNTIME_FILE:-$TOOLS/runtime-x86_64}"
   [[ -x "$linuxdeploy" && -x "$gtk_plugin" ]] || { echo "repository AppImage tools are missing" >&2; exit 1; }
-  ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" --appdir "$appdir" --plugin gtk
+  pkg_config="${PKG_CONFIG:-}"
+  if [[ -z "$pkg_config" ]]; then
+    pkg_config=$(command -v pkg-config || command -v pkgconf || true)
+  fi
+  [[ -n "$pkg_config" ]] || {
+    echo "pkg-config or pkgconf is required to build AppImage dependencies" >&2
+    exit 1
+  }
+  typelib_dir=$("$pkg_config" --variable=typelibdir gobject-introspection-1.0 2>/dev/null || true)
+  [[ -n "$typelib_dir" && -d "$typelib_dir" ]] || {
+    echo "gobject-introspection typelibdir is unavailable; install pkg-config/gobject-introspection build dependencies" >&2
+    exit 1
+  }
+  dynload_dir="$appdir/usr/lib/python${python_version}/lib-dynload"
+  gi_lib=$(find "$appdir/usr/lib/python3/dist-packages/gi" -maxdepth 1 -name '_gi*.so' -print -quit)
+  rust_lib="$appdir/usr/lib/python3/dist-packages/cryptography/hazmat/bindings/_rust.abi3.so"
+  [[ -d "$dynload_dir" ]] || { echo "python lib-dynload directory is missing" >&2; exit 1; }
+  [[ -n "$gi_lib" && -f "$gi_lib" ]] || { echo "python gi extension is missing" >&2; exit 1; }
+  [[ -f "$rust_lib" ]] || { echo "cryptography Rust extension is missing" >&2; exit 1; }
+  libgtk3=$(ldconfig -p | awk '$1 == "libgtk-3.so.0" { print $NF; exit }')
+  libgdk3=$(ldconfig -p | awk '$1 == "libgdk-3.so.0" { print $NF; exit }')
+  libatspi=$(ldconfig -p | awk '$1 == "libatspi.so.0" { print $NF; exit }')
+  [[ -n "$libgtk3" && -f "$libgtk3" ]] || { echo "libgtk-3.so.0 is missing on build host" >&2; exit 1; }
+  [[ -n "$libgdk3" && -f "$libgdk3" ]] || { echo "libgdk-3.so.0 is missing on build host" >&2; exit 1; }
+  [[ -n "$libatspi" && -f "$libatspi" ]] || { echo "libatspi.so.0 is missing on build host" >&2; exit 1; }
+  deploy_args=(--appdir "$appdir" --executable "$appdir/runtime/node" --executable "$appdir/usr/bin/python3")
+  deploy_args+=(--executable "$appdir/usr/bin/xprop")
+  deploy_args+=(--executable "$appdir/whale-girl-launcher")
+  deploy_args+=(--library "$gi_lib" --library "$rust_lib")
+  deploy_args+=(--library "$libgtk3" --library "$libgdk3" --library "$libatspi")
+  deploy_args+=(--plugin gtk)
+  TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
+    ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${deploy_args[@]}"
+  dynload_args=(--appdir "$appdir" --deploy-deps-only)
+  while IFS= read -r dynlib; do
+    dynload_args+=(--library "$dynlib")
+  done < <(find "$dynload_dir" -maxdepth 1 -type f -name '*.so' -print)
+  [[ ${#dynload_args[@]} -gt 2 ]] || { echo "python lib-dynload has no shared extensions to deploy" >&2; exit 1; }
+  TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
+    ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" "${dynload_args[@]}"
+  mkdir -p "$appdir/usr/lib/girepository-1.0"
+  for typelib in Gtk-3.0.typelib Gdk-3.0.typelib GdkX11-3.0.typelib Atspi-2.0.typelib; do
+    [[ -f "$typelib_dir/$typelib" ]] || { echo "required typelib is missing: $typelib" >&2; exit 1; }
+    cp -a "$typelib_dir/$typelib" "$appdir/usr/lib/girepository-1.0/"
+  done
   [[ -n "$appimagetool" && -x "$appimagetool" ]] || { echo "appimagetool is required for AppImage" >&2; exit 1; }
   [[ -f "$runtime" ]] || { echo "AppImage runtime file is required (APPIMAGE_RUNTIME_FILE)" >&2; exit 1; }
-  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
+  TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$package"
 }
 
-[[ "$MODE" == deb || "$MODE" == both ]] && build_deb
-[[ "$MODE" == appimage || "$MODE" == both ]] && build_appimage
+verify_common_payload() {
+  local label="$1"
+  local package_root="$2"
+  local app_root="$3"
+  local entry="$package_root/usr/bin/whale-girl"
+  local rel
+  for rel in \
+    server.js package.json LICENSE src bridge bridge_linux assets config docs \
+    whale-girl-launcher linux/whale_gtk linux/whale-girl linux/package.json linux/feature-parity.json linux/README.md; do
+    [[ -e "$app_root/$rel" ]] || { echo "$label smoke: missing $rel" >&2; return 1; }
+  done
+  [[ -x "$app_root/runtime/node" ]] || { echo "$label smoke: node runtime is not executable" >&2; return 1; }
+  [[ -x "$app_root/whale-girl-launcher" ]] || { echo "$label smoke: Rust launcher is not executable" >&2; return 1; }
+  [[ -x "$entry" ]] || { echo "$label smoke: whale-girl entry is missing" >&2; return 1; }
+  grep -Fq 'export WHALE_APP_ROOT' "$entry" || { echo "$label smoke: wrapper does not export WHALE_APP_ROOT" >&2; return 1; }
+  grep -Fq 'exec "$WHALE_APP_ROOT/whale-girl-launcher" "$@"' "$entry" || {
+    echo "$label smoke: wrapper does not exec the Rust launcher" >&2
+    return 1
+  }
+  [[ -f "$package_root/usr/share/applications/whale-girl.desktop" ]] || {
+    echo "$label smoke: desktop entry is missing" >&2
+    return 1
+  }
+  if [[ "$label" == "appimage" ]]; then
+    [[ -x "$package_root/AppRun" ]] || { echo "appimage smoke: AppRun is missing" >&2; return 1; }
+    [[ -x "$package_root/usr/bin/python3" ]] || { echo "appimage smoke: embedded python3 is missing" >&2; return 1; }
+    [[ -x "$package_root/usr/bin/xprop" ]] || { echo "appimage smoke: xprop is missing" >&2; return 1; }
+  else
+    [[ -f "$package_root/usr/lib/systemd/user/whale-girl.service" ]] || {
+      echo "deb smoke: systemd user service is missing" >&2
+      return 1
+    }
+  fi
+  [[ ! -e "$app_root/linux/bridge-certification.json" ]] || {
+    echo "$label smoke: certification file must not be packaged" >&2
+    return 1
+  }
+  "$app_root/runtime/node" - "$app_root/linux/feature-parity.json" <<'NODE'
+const fs = require('node:fs');
+const file = process.argv[2];
+const value = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+if (!Array.isArray(value.features) || value.features.length === 0) process.exit(1);
+NODE
+}
 
-rm -f "$OUT/SHA256SUMS-linux.txt"
-for file in "$OUT"/*.deb "$OUT"/*.AppImage; do
-  [[ -f "$file" ]] || continue
-  (cd "$OUT" && sha256sum "$(basename "$file")") >> "$OUT/SHA256SUMS-linux.txt"
+verify_deb_depends() {
+  local package="$1"
+  local depends
+  local dep
+  depends=$(dpkg-deb -f "$package" Depends)
+  for dep in \
+    'python3 (>= 3.12)' python3-gi python3-cryptography gir1.2-atspi-2.0 gir1.2-gtk-3.0 \
+    x11-utils libatspi2.0-0t64 libgtk-3-0t64 libgtk-4-1 gir1.2-gtk-4.0; do
+    [[ "$depends" == *"$dep"* ]] || { echo "deb smoke: missing dependency: $dep" >&2; return 1; }
+  done
+}
+
+smoke_deb() {
+  local package="$1"
+  local smoke_root="$RUN_ROOT/smoke/deb-${VER}"
+  local app_root="$smoke_root/opt/whale-girl"
+  verify_deb_depends "$package"
+  mkdir -p "$smoke_root"
+  dpkg-deb -x "$package" "$smoke_root"
+  verify_common_payload "deb" "$smoke_root" "$app_root"
+  "$app_root/runtime/node" --version >/dev/null
+  [[ -x /usr/bin/xprop ]] || { echo "deb smoke: xprop is not executable" >&2; return 1; }
+  env -i PATH=/usr/bin:/bin ldd /usr/bin/xprop >/dev/null
+  (
+    cd "$smoke_root"
+    env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTHONPATH="$app_root:$app_root/linux" \
+      /usr/bin/python3 -B - "$app_root" <<'PY'
+import os
+import sys
+
+app_root = os.path.realpath(sys.argv[1])
+import gi
+gi.require_version("Atspi", "2.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Atspi, GdkX11, Gtk
+import cryptography
+import bridge_linux.atspi
+import bridge_linux.daemon
+import bridge_linux.db
+import bridge_linux.x11
+
+assert os.path.commonpath([app_root, os.path.realpath(bridge_linux.__file__)]) == app_root
+PY
+  )
+}
+
+smoke_appimage() {
+  local package="$1"
+  local smoke_root="$RUN_ROOT/smoke/appimage-${VER}"
+  local package_root="$smoke_root/squashfs-root"
+  local app_root="$package_root/opt/whale-girl"
+  local smoke_home="$RUN_ROOT/smoke/home"
+  local smoke_tmp="$RUN_ROOT/smoke/tmp"
+  local python_path="$app_root:$app_root/linux:$package_root/usr/lib/python3/dist-packages"
+  local typelib
+  mkdir -p "$smoke_home" "$smoke_tmp"
+  mkdir -p "$smoke_root"
+  chmod 0755 "$package"
+  (
+    cd "$smoke_root"
+    TMPDIR="$BUILD_TMP" XDG_CACHE_HOME="$BUILD_CACHE" XDG_CONFIG_HOME="$BUILD_CONFIG" XDG_DATA_HOME="$BUILD_DATA" \
+      "$package" --appimage-extract >/dev/null
+  )
+  [[ -d "$package_root" ]] || { echo "appimage smoke: extraction failed" >&2; return 1; }
+  verify_common_payload "appimage" "$package_root" "$app_root"
+  [[ ! -e "$package_root/usr/local" ]] || { echo "appimage smoke: /usr/local leaked into package" >&2; return 1; }
+  [[ -z "$(find "$package_root/usr" -path '*site-packages*' -print -quit)" ]] || {
+    echo "appimage smoke: developer site-packages leaked into package" >&2
+    return 1
+  }
+  [[ -z "$(find "$package_root" \( -name .tools -o -name rust-target -o -name bridge-certification.json \) -print -quit)" ]] || {
+    echo "appimage smoke: development toolchain leaked into package" >&2
+    return 1
+  }
+  for typelib in Gtk-3.0.typelib Gdk-3.0.typelib GdkX11-3.0.typelib Atspi-2.0.typelib; do
+    [[ -f "$package_root/usr/lib/girepository-1.0/$typelib" ]] || {
+      echo "appimage smoke: missing typelib $typelib" >&2
+      return 1
+    }
+  done
+  env -i PATH="$package_root/usr/bin:/usr/bin:/bin" LD_LIBRARY_PATH="$package_root/usr/lib" \
+    "$app_root/runtime/node" --version >/dev/null
+  env -i PATH="$package_root/usr/bin:/usr/bin:/bin" LD_LIBRARY_PATH="$package_root/usr/lib" \
+    ldd "$package_root/usr/bin/xprop" >/dev/null
+  (
+    cd "$smoke_root"
+    env -i PATH="$package_root/usr/bin:/usr/bin:/bin" \
+      PYTHONHOME="$package_root/usr" \
+      PYTHONPATH="$python_path" \
+      PYTHONNOUSERSITE=1 \
+      LD_LIBRARY_PATH="$package_root/usr/lib" \
+      GI_TYPELIB_PATH="$package_root/usr/lib/girepository-1.0" \
+      HOME="$smoke_home" TMPDIR="$smoke_tmp" \
+      "$package_root/usr/bin/python3" -B - "$package_root" "$app_root" <<'PY'
+import os
+import sys
+
+package_root = os.path.realpath(sys.argv[1])
+app_root = os.path.realpath(sys.argv[2])
+
+def inside(path, root):
+    return os.path.commonpath([os.path.realpath(path), root]) == root
+
+assert os.path.realpath(sys.prefix) == os.path.join(package_root, "usr")
+import gi
+gi.require_version("Atspi", "2.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Atspi, GdkX11, Gtk
+import cryptography
+import bridge_linux.atspi
+import bridge_linux.daemon
+import bridge_linux.db
+import bridge_linux.x11
+
+assert inside(gi.__file__, package_root)
+assert inside(cryptography.__file__, package_root)
+assert inside(bridge_linux.__file__, app_root)
+assert inside(bridge_linux.atspi.__file__, app_root)
+PY
+  )
+}
+
+declare -a BUILT_PACKAGES=()
+if [[ "$MODE" == deb || "$MODE" == both ]]; then
+  build_deb
+  BUILT_PACKAGES+=("$BUILD_OUT/whale-girl_${VER}_amd64.deb")
+fi
+if [[ "$MODE" == appimage || "$MODE" == both ]]; then
+  build_appimage
+  BUILT_PACKAGES+=("$BUILD_OUT/WhaleGirl-${VER}-x86_64.AppImage")
+fi
+
+for package in "${BUILT_PACKAGES[@]}"; do
+  case "$package" in
+    *.deb) smoke_deb "$package" ;;
+    *.AppImage) smoke_appimage "$package" ;;
+    *) echo "unsupported built package: $package" >&2; exit 1 ;;
+  esac
+done
+
+declare -A SOURCE_SHA=()
+declare -A TARGET_SHA=()
+for package in "${BUILT_PACKAGES[@]}"; do
+  base=$(basename -- "$package")
+  target="$OUT/$base"
+  if [[ -e "$target" ]]; then
+    echo "refusing to overwrite existing package: $target" >&2
+    exit 1
+  fi
+  SOURCE_SHA["$base"]=$(sha256sum -- "$package" | awk '{print $1}')
+  cp --no-clobber -- "$package" "$target"
+  [[ -f "$target" ]] || { echo "package publish failed: $target" >&2; exit 1; }
+  TARGET_SHA["$base"]=$(sha256sum -- "$target" | awk '{print $1}')
+  [[ "${SOURCE_SHA[$base]}" == "${TARGET_SHA[$base]}" ]] || {
+    echo "sha256 mismatch after publish: $target" >&2
+    exit 1
+  }
+done
+
+SUMS_NEXT="$RUN_ROOT/SHA256SUMS-linux.txt"
+: > "$SUMS_NEXT"
+if [[ -f "$OUT/SHA256SUMS-linux.txt" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    skip=0
+    for package in "${BUILT_PACKAGES[@]}"; do
+      base=$(basename -- "$package")
+      case "$line" in
+        *"  $base") skip=1; break ;;
+      esac
+    done
+    [[ $skip -eq 1 ]] || printf '%s\n' "$line" >> "$SUMS_NEXT"
+  done < "$OUT/SHA256SUMS-linux.txt"
+fi
+for package in "${BUILT_PACKAGES[@]}"; do
+  base=$(basename -- "$package")
+  printf '%s  %s\n' "${TARGET_SHA[$base]}" "$base" >> "$SUMS_NEXT"
+done
+cp -- "$SUMS_NEXT" "$OUT/SHA256SUMS-linux.txt"
+
+for package in "${BUILT_PACKAGES[@]}"; do
+  base=$(basename -- "$package")
+  verified=$(cd "$OUT" && sha256sum -- "$base" | awk '{print $1}')
+  [[ "$verified" == "${TARGET_SHA[$base]}" ]] || {
+    echo "sha256 verification failed: $OUT/$base" >&2
+    exit 1
+  }
+  echo "$base sha256=${TARGET_SHA[$base]}"
 done
 echo "Linux packages written to $OUT"
+echo "Linux package workspace retained: $RUN_ROOT"
