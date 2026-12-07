@@ -24,6 +24,7 @@ def main(argv=None) -> int:
     parser.add_argument("--daemon", action="store_true")
     parser.add_argument("--send", metavar="TEXT")
     parser.add_argument("--atspi-status", action="store_true")
+    parser.add_argument("--atspi-visual-status", action="store_true")
     parser.add_argument("--atspi-read-once", action="store_true")
     parser.add_argument("--atspi-send", metavar="TEXT")
     parser.add_argument("--atspi-clear-exact", metavar="TEXT")
@@ -39,6 +40,12 @@ def main(argv=None) -> int:
             return run_daemon()
         client = check_client_version()
         atspi = AtspiWechat()
+        if args.atspi_visual_status:
+            from .visual import visual_status
+            if not args.atspi_chat.strip():
+                raise AtspiBridgeError("target_required", "截图诊断必须指定当前会话")
+            print(json.dumps(visual_status(atspi, args.atspi_chat), ensure_ascii=False))
+            return 0
         if args.atspi_status:
             state = atspi.inspect(args.atspi_chat)
             state.update({"clientVersion": client.version, "versionSupported": True})

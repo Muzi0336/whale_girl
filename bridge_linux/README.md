@@ -39,6 +39,7 @@
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
 python3 -B -m bridge_linux --self-check
 python3 -B -m bridge_linux --atspi-status --atspi-chat '文件传输助手'
+python3 -B -m bridge_linux --atspi-visual-status --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-read-once --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手' --resume-existing --submit-method mouse --confirm-send
@@ -47,6 +48,7 @@ WHALE_LINUX_BRIDGE_SEND=1 python3 -B -m bridge_linux --daemon
 ```
 
 发送命令只有显式 `--confirm-send` 才会真正提交；没有该参数只做预检。
+截图方向诊断只读当前前台微信，输出左右方向计数且不保存图片。文件传输助手中手机和电脑发送都可能位于右侧，不能把方向直接当作发送设备或自动回复依据。
 `--submit-method mouse` 还会先激活属于同一微信 PID 的 X11 窗口，重新读取目标、
 草稿和控件几何，按逻辑到物理坐标缩放后只点击一次。任何一项不一致都拒绝。
 
