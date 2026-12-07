@@ -59,6 +59,26 @@ test('上传拒绝伪装/超限/路径穿越/未知情绪；无有效批次不�
   assert.throws(() => upload(cfg, root), { statusCode: 404 });
 });
 
+test('插件图片复制到宿主附件区，按同一目标和内容去重并可查询真实回执', (t) => {
+  const { root, cfg } = fixture(t);
+  const source = path.join(root, 'source.gif');
+  fs.writeFileSync(source, GIF);
+  const service = new StickerService(cfg);
+  service.pluginAllowed = () => true;
+  const attribution = {
+    pluginId: 'xmding', pluginHash: 'hash', pluginEpoch: 'epoch',
+    pluginAuthRevision: 'auth', pluginCall: 'message.sendImage@1',
+  };
+  const first = service.enqueueFile(source, 'wxid_fixture', '文件传输助手', attribution);
+  const second = service.enqueueFile(source, 'wxid_fixture', '文件传输助手', attribution);
+  assert.equal(second.id, first.id);
+  assert.match(path.basename(first.path), /^[a-f0-9]{64}\.gif$/);
+  assert.deepEqual(fs.readFileSync(first.path), GIF);
+  assert.equal(service.claim(first.id).status, 'sending');
+  assert.equal(service.ack(first.id, 'confirmed').status, 'confirmed');
+  assert.equal(service.jobs.get(first.id).pluginId, 'xmding');
+});
+
 test('旧通用仅归入开心，炸毛和傲娇不借图', (t) => {
   const { root, cfg } = fixture(t);
   upload(cfg, root, 'angry');
@@ -70,6 +90,20 @@ test('旧通用仅归入开心，炸毛和傲娇不借图', (t) => {
   assert.equal(stickers.imagesFor(dir, 'other').length, 1);
   assert.equal(stickers.categoryImages(dir, 'other').length, 1);
   assert.equal(stickers.imagesFor(dir, 'cute').length, 0);
+});
+
+test('远程图片缓存可进入现有表情队列并受同一领取校验', (t) => {
+  const { root, cfg } = fixture(t);
+  const dir = path.join(stickers.stickerDir(cfg, root), '梗Wiki');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'remote.gif');
+  fs.writeFileSync(file, GIF);
+  const service = new StickerService(cfg);
+  const job = service.enqueueImage(file, '文件传输助手');
+  assert.equal(job.path, file);
+  assert.equal(job.emotion, 'x:梗Wiki');
+  assert.equal(service.claim(job.id).status, 'sending');
+  assert.equal(service.ack(job.id, 'confirmed').status, 'confirmed');
 });
 
 test('关闭开关取消已取出和未领取任务，重新开启不重放，重启不读旧队列', (t) => {
@@ -243,8 +277,8 @@ test('HTTP：取消预留任务需要桥接 token、正确代次和精确会话'
 test('网关默认关回包真正无sticker字段，不给远程/其他平台发本机路径', async () => {
   // No model, server, runtime or WeChat needed.
   const gateway = new GatewayAdapter({ platform: 'wechat', options: {}, bot: {
-    handle: async () => ({ action: 'reply', reply: '你好', bubbles: ['你好'] }), stickerFor: () => null,
-  } });
+    stickerFor: () => null,
+  }, chat: { handle: async () => ({ action: 'reply', reply: '你好', bubbles: ['你好'] }) } });
   const result = await gateway.handleInbound({ chat_id: 'wxid-x', text: 'hello' }, { local: true });
   assert.equal(Object.hasOwn(result, 'sticker'), false);
   gateway.bot.stickerFor = () => { throw new Error('must not be called remotely'); };

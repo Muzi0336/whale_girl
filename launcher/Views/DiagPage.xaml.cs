@@ -5,6 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
@@ -22,29 +24,60 @@ using Microsoft.Win32;
 
 namespace WhaleLauncher.Views
 {
-    public partial class DiagPage : UserControl, IRefreshable
+    public partial class DiagPage : UserControl, IRefreshable, IPageSectionHost
     {
         private readonly RuntimeSupervisor _sup;
         private readonly DispatcherTimer _timer;
         private int _lastCount = -1;
         private string _lastLogSig = "";
+        private long _clearSequence;
         private string _nodeVersion = "";
         private string _pythonVersion = "";
         private bool _versionsLoaded;
+        private bool _refreshing;
+        private bool _operationBusy;
 
         // 路径卡的目录求大小要递归整个安装目录（数万文件），缓存一下别每次都算（H9）
         private DateTime _lastPaths = DateTime.MinValue;
         private readonly Dictionary<string, (DateTime At, string Text)> _sizeCache = new Dictionary<string, (DateTime At, string Text)>();
 
+        // ── 区块元数据（P2）：稳定 ID，标题只给预览/诊断。
+        //    本页是 Grid 行 + 行内 Grid 列排版：改子元素顺序不会改变 Grid.Row/Grid.Column，
+        //    所以只开放显隐、不开放排序。可隐藏的只有「内核日志」这一块日志；
+        //    自检、路径、运行通道、数据维护（备份/恢复/重置）与页头的诊断动作
+        //    都属于诊断/恢复关键区，不许藏。 ──
+        private static readonly PageSectionDescriptor[] DiagSections =
+        {
+            new PageSectionDescriptor("header", "页头与诊断动作", canHide: false, canMove: false),
+            new PageSectionDescriptor("checks", "自检", canHide: false, canMove: false),
+            new PageSectionDescriptor("logs", "内核日志", canHide: true, canMove: false),
+            new PageSectionDescriptor("paths", "路径与占用", canHide: false, canMove: false),
+            new PageSectionDescriptor("runtime", "运行与通道", canHide: false, canMove: false),
+            new PageSectionDescriptor("maintenance", "数据维护", canHide: false, canMove: false),
+        };
+
+        string IPageSectionHost.PageId => "diagnostics";
+        IReadOnlyList<PageSectionDescriptor> IPageSectionHost.SectionDescriptors => DiagSections;
+        IReadOnlyList<PageSectionBinding> IPageSectionHost.SectionBindings => new[]
+        {
+            new PageSectionBinding("header", SectionHeader),
+            new PageSectionBinding("checks", SectionChecks),
+            new PageSectionBinding("logs", SectionLogs),
+            new PageSectionBinding("paths", SectionPaths),
+            new PageSectionBinding("runtime", SectionRuntime),
+            new PageSectionBinding("maintenance", SectionMaintenance),
+        };
+
         public DiagPage(RuntimeSupervisor sup)
         {
             InitializeComponent();
+            ReadOnlyDisplay.StyleFlatList(Logs, new Thickness(10, 1, 10, 1));
             SmoothScroll.Attach(Logs);
             _sup = sup;
             CmbTail.SelectedIndex = 0;
 
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
-            _timer.Tick += (_, __) => RenderLogs();
+            _timer.Tick += (_, __) => RenderLogsSafely();
             _timer.Start();
 
             Unloaded += (_, __) => _timer.Stop();
@@ -57,22 +90,43 @@ namespace WhaleLauncher.Views
 
         public async Task RefreshAsync()
         {
-            var s = await _sup.ProbeAsync();
-            await CheckAsync(s);
-            await RenderPathsAsync();      // 内部 ≥5 秒节流 + 后台求大小（H9）
-            await LoadVersionsAsync();
+            if (_refreshing) return;
+            _refreshing = true;
+            try
+            {
+                var s = await _sup.ProbeAsync();
+                await CheckAsync(s);
+                await RenderPathsAsync();      // 内部 ≥5 秒节流 + 后台求大小（H9）
+                await LoadVersionsAsync();
 
-            RuntimeInfo.Text =
-                $"内核 node {_nodeVersion}（{(s.NodeUp ? "运行中" : "未运行")}）\n" +
-                $"桥接 python {_pythonVersion}（{(s.BrOnline ? "在线" : "离线")}）\n" +
-                $"端口 {s.Port} · 数据目录 {_sup.DataDir}";
+                RuntimeInfo.Text =
+                    $"内核 node {_nodeVersion}（{(s.NodeUp ? "运行中" : "未运行")}）\n" +
+                    $"桥接 python {_pythonVersion}（{(s.BrOnline ? "在线" : "离线")}）\n" +
+                    $"端口 {s.Port} · 数据目录 {_sup.DataDir}";
 
-            // 日志统一由本页 1.5 秒定时器驱动，这里不再重复 RenderLogs（L16：双通道驱动整表重建）
+                // 日志统一由本页 1.5 秒定时器驱动，这里不再重复 RenderLogs（L16：双通道驱动整表重建）
+            }
+            catch (Exception ex)
+            {
+                _sup.SayWarn("诊断页刷新失败：" + ex.GetType().Name);
+                RuntimeInfo.Text = "刷新失败：" + ex.Message;
+            }
+            finally
+            {
+                _refreshing = false;
+            }
         }
 
         // ── 自检 ────────────────────────────────────────────────
         private async Task CheckAsync(Snapshot s)
         {
+            var launcherElevated = IsAdmin();
+            var boundWechatPid = s.BrOnline && s.BrAccountOk ? s.BrWechatPid : 0;
+            var wechatElevated = await Task.Run(() => WechatPermission.ReadWechatElevation(boundWechatPid));
+            var (permissionOk, permissionDetail) = WechatPermission.Describe(
+                launcherElevated, s.BrOnline ? s.BrElevated : launcherElevated, wechatElevated);
+            if (!s.BrOnline) permissionDetail += "（按启动器权限预检）";
+
             CheckHost.Children.Clear();
             var data = _sup.DataDir;
 
@@ -88,10 +142,7 @@ namespace WhaleLauncher.Views
             try { if (Directory.Exists(sp)) pkgCount = Directory.GetDirectories(sp).Length; } catch { }
             AddCheck("Python 依赖", pkgCount >= 20, pkgCount + " 个包已预装");
 
-            var admin = IsAdmin();
-            AddCheck("管理员权限", admin, admin
-                ? "当前是管理员，和微信同级，零焦点发送可用"
-                : "不是管理员。微信若是管理员运行的，零焦点发送会被 UIPI 挡掉");
+            AddCheck("微信桥接权限", permissionOk, permissionDetail);
 
             AddCheck("UIA 可用", s.BrUia, s.BrUia ? "能读到微信窗口树" : "读不到：微信可能最小化，或桥接没起");
             // 微信窗口现场：缩托盘 / 被自更新回收 / 双开钉错号，是「能心跳但发不出去」的头号原因
@@ -123,17 +174,22 @@ namespace WhaleLauncher.Views
             AddCheck("运行时清单", missing.Count == 0, detail);
         }
 
-        private void AddCheck(string name, bool ok, string detail)
+        private void AddCheck(string name, bool? ok, string detail)
         {
-            // 两行式：第一行 ✓ + 名称，第二行灰字说明。项数少了，一屏放得下，不需要滚动区。
+            var (symbol, color) = ok switch
+            {
+                true => ("✓", "Ok"),
+                false => ("✕", "Bad"),
+                null => ("ℹ", "Muted")
+            };
             var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var mark = new TextBlock
             {
-                Text = ok ? "✓" : "✕",
-                Foreground = ok ? (Brush)FindResource("Ok") : (Brush)FindResource("Bad"),
+                Text = symbol,
+                Foreground = (Brush)FindResource(color),
                 FontSize = 13,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Top
@@ -268,18 +324,22 @@ namespace WhaleLauncher.Views
             if (!File.Exists(exe)) return "（未找到）";
             try
             {
-                var psi = new ProcessStartInfo(exe, arg)
+                var psi = new ProcessStartInfo(exe)
                 {
+                    WorkingDirectory = Path.GetDirectoryName(exe),
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    StandardOutputEncoding = new UTF8Encoding(false),
+                    StandardErrorEncoding = new UTF8Encoding(false),
                 };
-                using var p = Process.Start(psi);
-                var text = await p.StandardOutput.ReadToEndAsync();
-                var err = await p.StandardError.ReadToEndAsync();
-                p.WaitForExit(3000);
-                var ver = (text + " " + err).Trim().Split('\n')[0].Trim();
+                psi.ArgumentList.Add(arg);
+                psi.Environment["PYTHONIOENCODING"] = "utf-8";
+                psi.Environment["PYTHONUTF8"] = "1";
+                var result = await ProcessRunner.RunAsync(psi, null, TimeSpan.FromSeconds(3.5));
+                var ver = (result.Output + " " + result.Error).Trim().Split('\n')[0].Trim();
                 return string.IsNullOrEmpty(ver) ? "?" : ver;
             }
             catch { return "?"; }
@@ -288,9 +348,9 @@ namespace WhaleLauncher.Views
         // ── 日志 ────────────────────────────────────────────────
         private void RenderLogs()
         {
-            if (Logs == null) return;
+            if (Logs == null || _sup == null) return;
             var rows = new List<ConsoleRow>();
-            var all = _sup.History(5000);
+            var all = _sup.History(5000).Where(l => l.Sequence > _clearSequence).ToList();
             var tail = CmbTail.SelectedIndex switch { 0 => 500, 1 => 2000, _ => 5000 };
             var onlyErr = ChkErrors.IsChecked == true;
             var q = (TxtSearch.Text ?? "").Trim();
@@ -314,10 +374,9 @@ namespace WhaleLauncher.Views
             if (filtered.Count > tail) filtered = filtered.Skip(filtered.Count - tail).ToList();
 
             // 内容没变就不动 ItemsSource：整表重建会把滚动位置和选中弄丢（L16）。
-            // 日志只追加，比较行数 + 首尾两行就够判断有没有新内容。
             var sig = filtered.Count + "|"
-                + (filtered.Count > 0 ? filtered[0].TimeText + filtered[0].Text : "") + "|"
-                + (filtered.Count > 0 ? filtered[filtered.Count - 1].TimeText + filtered[filtered.Count - 1].Text : "");
+                + (filtered.Count > 0 ? filtered[0].LevelChar + filtered[0].Text : "") + "|"
+                + (filtered.Count > 0 ? filtered[filtered.Count - 1].TimeText + filtered[filtered.Count - 1].LevelChar + filtered[filtered.Count - 1].Text : "");
             if (sig == _lastLogSig && Logs.ItemsSource != null) return;
             _lastLogSig = sig;
 
@@ -328,14 +387,21 @@ namespace WhaleLauncher.Views
             _lastCount = filtered.Count;
         }
 
-        private void OnFilterChanged(object sender, RoutedEventArgs e) => RenderLogs();
+        private void RenderLogsSafely()
+        {
+            try { RenderLogs(); }
+            catch (Exception ex) { _sup?.SayWarn("诊断日志刷新失败：" + ex.GetType().Name); }
+        }
 
-        private void OnSearchChanged(object sender, TextChangedEventArgs e) => RenderLogs();
+        private void OnFilterChanged(object sender, RoutedEventArgs e) => RenderLogsSafely();
 
-        private void OnTailChanged(object sender, SelectionChangedEventArgs e) => RenderLogs();
+        private void OnSearchChanged(object sender, TextChangedEventArgs e) => RenderLogsSafely();
+
+        private void OnTailChanged(object sender, SelectionChangedEventArgs e) => RenderLogsSafely();
 
         private void OnClear(object sender, RoutedEventArgs e)
         {
+            _clearSequence = _sup?.HistorySequence ?? 0;
             _lastCount = -1;
             _lastLogSig = "";
             Logs.ItemsSource = null;
@@ -348,7 +414,10 @@ namespace WhaleLauncher.Views
                 var rows = Logs.ItemsSource as List<ConsoleRow> ?? new List<ConsoleRow>();
                 Clipboard.SetText(string.Join(Environment.NewLine, rows.Select(r => $"{r.TimeText} {r.LevelChar} {r.Src} {r.Text}")));
             }
-            catch { }
+            catch (Exception ex)
+            {
+                MaintenanceHint.Text = "复制失败：" + ex.Message;
+            }
         }
 
         private void OnOpenDataDir(object sender, RoutedEventArgs e)
@@ -365,8 +434,7 @@ namespace WhaleLauncher.Views
 
         private async void OnRecheck(object sender, RoutedEventArgs e)
         {
-            var s = await _sup.ProbeAsync();
-            await CheckAsync(s);
+            await RunOperationAsync(sender as Button, RefreshAsync, "重新自检失败");
         }
 
         // ── 日志导出（debug 日志包） ────────────────────────────
@@ -395,7 +463,7 @@ namespace WhaleLauncher.Views
         // 这些不是「密钥」，但一样是隐私：主人的名字、她认的别名、忽略名单、
         // 主动搭话白名单、测试用的会话名。排查 bug 用不到这些字面值，但用户很在意。
         private static readonly Regex PrivacyKey =
-            new Regex("^(ownerName|userName|aliases|names|wxids|ignoreSenders|whitelist|mutedGroups|testChat|chatTitle|account|accountNick|accountWhy|dbDir|location|city|dataDir|configFile)$",
+            new Regex("^(ownerName|userName|aliases|names|wxids|ownerContacts|wechatId|ignoreSenders|whitelist|mutedGroups|testChat|chatTitle|account|accountNick|accountWhy|dbDir|location|city|dataDir|configFile)$",
                 RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // 日志正文兜底：日志里没有做结构化脱敏（正文本来就可能带 Key 片段/微信号/手机号）
@@ -449,7 +517,13 @@ namespace WhaleLauncher.Views
         /// </summary>
         private async void OnExport(object sender, RoutedEventArgs e)
         {
-            await ExportAsync();
+            await RunOperationAsync(BtnExport, async () =>
+            {
+                var oldText = BtnExport.Content;
+                BtnExport.Content = "导出中…";
+                try { await ExportAsync(); }
+                finally { BtnExport.Content = oldText; }
+            }, "导出失败");
         }
 
         /// <summary>
@@ -459,35 +533,27 @@ namespace WhaleLauncher.Views
         {
             if (_exporting) return;
             _exporting = true;
-            var oldText = BtnExport.Content;
-            BtnExport.IsEnabled = false;
-            BtnExport.Content = "导出中…";
             try
             {
                 await LoadVersionsAsync();                       // node / python 版本，内部有缓存
+                var snapshotAt = DateTimeOffset.UtcNow;
                 var probe = await _sup.ProbeAsync();             // 内核/桥接在线情况
                 var status = await Api.Get(_sup.Url, "/api/status");
                 var settings = await Api.Get(_sup.Url, "/api/settings");
                 var doctor = await RunDoctorAsync();             // 15 秒超时，失败只写原因
 
                 var includeRaw = ChkIncludeRaw.IsChecked == true;
-                var path = await Task.Run(() => WritePackage(probe, status, settings, doctor, includeRaw));
+                var path = await Task.Run(() => WritePackage(probe, status, settings, doctor, includeRaw, snapshotAt));
                 Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                AppDialog.Show(Window.GetWindow(this), "导出失败：" + ex.Message, "日志包", danger: true);
             }
             finally
             {
-                BtnExport.Content = oldText;
-                BtnExport.IsEnabled = true;
                 _exporting = false;
             }
         }
 
         /// <summary>在后台线程组装 zip。返回 zip 的绝对路径。</summary>
-        private string WritePackage(Snapshot probe, ApiResult status, ApiResult settings, string doctor, bool includeRaw)
+        private string WritePackage(Snapshot probe, ApiResult status, ApiResult settings, string doctor, bool includeRaw, DateTimeOffset snapshotAt)
         {
             var name = "logs-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip";
             var path = Path.Combine(_sup.DataDir, name);
@@ -510,6 +576,26 @@ namespace WhaleLauncher.Views
                 AddText(zip, "README.txt", BuildReadme(includeRaw));
                 AddText(zip, "info.txt", MaskSecrets(BuildInfo(probe, skipped, includeRaw)));
                 AddText(zip, "status.json", BuildStatus(status, settings));
+                AgentDiagnosticReport.Package agent = null;
+                try
+                {
+                    agent = AgentDiagnosticReport.Build(snapshotAt, AgentSnapshot(probe, status, settings, config), logs);
+                }
+                catch (Exception ex)
+                {
+                    // 可选诊断项异常不能拖垮原有导出，也不能将异常的原始路径写进摘要。
+                    AddText(zip, "agent-report.json", JsonSerializer.Serialize(new
+                    {
+                        schemaVersion = 1, capturedAt = snapshotAt, status = "collection_failed",
+                        errorType = ex.GetType().Name, fallbackPath = "info.txt",
+                    }));
+                }
+                if (agent != null)
+                {
+                    AddText(zip, "agent-report.json", agent.Report);
+                    AddText(zip, "events.jsonl", agent.Events);
+                    AddText(zip, "诊断摘要.txt", agent.Summary);
+                }
                 AddText(zip, "doctor.txt", MaskSecrets(doctor));
                 if (config != null) AddText(zip, "config.redacted.json", config);
                 if (settingsRedacted != null) AddText(zip, "settings.redacted.json", settingsRedacted);
@@ -531,7 +617,7 @@ namespace WhaleLauncher.Views
                         if (!string.IsNullOrEmpty(text) && !LooksBinary(text))
                             AddText(zip, "wechatauto_logs/" + Path.GetFileName(f), MaskSecrets(text));
                         else
-                            zip.CreateEntryFromFile(f, "wechatauto_logs/" + Path.GetFileName(f), CompressionLevel.Optimal);
+                            skipped.Add(Path.GetFileName(f) + "：无法脱敏，未导出");
                     }
                     catch (Exception ex) { skipped.Add(Path.GetFileName(f) + "：" + ex.Message); }
                 }
@@ -718,7 +804,10 @@ namespace WhaleLauncher.Views
             sb.AppendLine("  info.txt              运行环境、微信窗口/账号现场、消息统计、各项大小与磁盘剩余");
             sb.AppendLine("  config.redacted.json  config.json 的完整副本，敏感值已脱敏");
             sb.AppendLine("  settings.redacted.json data/settings.json 的副本，敏感值已脱敏");
-            sb.AppendLine("  status.json           /api/status 与 /api/settings 的原始返回");
+            sb.AppendLine("  agent-report.json     Agent 入口：先读问题、证据引用和快照");
+            sb.AppendLine("  events.jsonl          结构化事件，flowId 串联同一轮回复");
+            sb.AppendLine("  诊断摘要.txt          供人快速核对的近期问题");
+            sb.AppendLine("  status.json           已脱敏的 /api/status 与 /api/settings 返回");
             sb.AppendLine("  doctor.txt            node server.js --doctor 的输出（尽力而为）");
             sb.AppendLine("  logs/                 各日志文件（logs/current/ 是这一次，logs/run-*/ 是历史启动）");
             sb.AppendLine("                        含 crash.log / bridge-crash.log / bridge-hang.log /");
@@ -817,6 +906,129 @@ namespace WhaleLauncher.Views
                 foreach (var s in skipped.Distinct()) sb.AppendLine("  - " + s);
             }
             return sb.ToString();
+        }
+
+        private object AgentSnapshot(Snapshot probe, ApiResult status, ApiResult settings, string redactedConfig)
+        {
+            bool? stickers = null;
+            if (!string.IsNullOrEmpty(redactedConfig))
+            {
+                try
+                {
+                    using var json = JsonDocument.Parse(redactedConfig);
+                    stickers = KnownBool(JsonRead.Prop(json.RootElement, "features"), "stickers");
+                }
+                catch (JsonException) { /* 旧配置可能只能按文本脱敏，继续导出其他来源。 */ }
+            }
+            var voice = AgentDiagnosticReport.ReadVoice(_sup.DataDir,
+                id =>
+                {
+                    try { return !string.IsNullOrWhiteSpace(BreezeSpeech.LoadKey(SpeechProviders.KeyFile(_sup.BaseDir, id))); }
+                    catch { return null; }
+                },
+                id =>
+                {
+                    try
+                    {
+                        using var devices = new NAudio.CoreAudioApi.MMDeviceEnumerator();
+                        using var device = devices.GetDevice(id);
+                        return device.State == NAudio.CoreAudioApi.DeviceState.Active &&
+                            device.DataFlow == NAudio.CoreAudioApi.DataFlow.Render;
+                    }
+                    catch { return null; }
+                });
+            var gateways = status?.Prop("gateways") ?? default;
+            var bridge = gateways.ValueKind == JsonValueKind.Array
+                ? JsonRead.Prop(gateways.EnumerateArray().FirstOrDefault(g => JsonRead.Str(g, "platform") == "wechat"), "bridge")
+                : default;
+            var online = KnownBool(bridge, "online") ?? (probe?.BrOnline == true ? true : null);
+            return new
+            {
+                versions = new
+                {
+                    application = AgentDiagnosticReport.Version(LauncherVersion().TrimStart('v')),
+                    kernel = AgentDiagnosticReport.Version(status?.Str("version")),
+                    launcher = typeof(DiagPage).Assembly.GetName().Version?.ToString(),
+                    windows = Environment.OSVersion.Version.ToString(),
+                    wechat = AgentWechatProcesses(),
+                },
+                kernelReady = probe?.NodeReady,
+                bridge = new
+                {
+                    running = probe?.BridgeUp, online,
+                    uiaReadable = online == true ? KnownBool(bridge, "uia") : null,
+                    accountVerified = online == true ? KnownBool(bridge, "accountOk") : null,
+                    accountGuard = KnownBool(bridge, "accountGuard"),
+                    bindingEvidence = online == true ? BindingEvidence(JsonRead.Str(bridge, "accountWhy")) : "unknown",
+                    windowState = online == true ? WindowState(JsonRead.Str(bridge, "window")) : "unknown",
+                    launcherElevated = IsAdmin(),
+                },
+                voiceRecognitionEnabled = KnownBool(settings?.Prop("voice") ?? default, "enabled"),
+                voiceSendFile = voice,
+                stickersConfigured = stickers,
+                missingEvidence = new[]
+                {
+                    online == true ? null : "liveBridgeHeartbeat",
+                    voice.ReadStatus == "loaded" ? null : "voiceSendConfig",
+                    voice.Enabled == true && voice.PlaybackDeviceReady == null ? "selectedPlaybackDeviceStatus" : null,
+                    stickers == null ? "stickerConfig" : null,
+                }.Where(item => item != null).ToArray(),
+            };
+        }
+
+        private static bool? KnownBool(JsonElement value, string key) => JsonRead.Prop(value, key).ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null,
+        };
+
+        private static string WindowState(string value) => value switch
+        {
+            "可见" => "visible",
+            "已最小化" => "minimized",
+            "在托盘（窗口隐藏）" => "hidden",
+            _ when value.StartsWith("等待确认", StringComparison.Ordinal) => "awaiting_account",
+            _ when value.StartsWith("主窗句柄失效", StringComparison.Ordinal) => "window_lost",
+            _ when value.StartsWith("没有微信主窗", StringComparison.Ordinal) => "no_window",
+            _ => "unknown",
+        };
+
+        private static string BindingEvidence(string reason) => reason switch
+        {
+            "微信进程持有该账号数据库" => "process_owns_account_database",
+            "config.wechat.windowHwnd" => "configured_window",
+            "已锁定窗口" => "existing_binding",
+            "本机只登了一个号" => "single_account",
+            "锁定窗口已失效" => "window_lost",
+            _ when reason.StartsWith("命中最近会话", StringComparison.Ordinal) => "matching_recent_sessions",
+            _ when reason.Contains("多个", StringComparison.Ordinal) => "ambiguous_windows",
+            _ when reason.Contains("没登录", StringComparison.Ordinal) => "selected_account_not_logged_in",
+            _ when reason.Contains("读不到会话列表", StringComparison.Ordinal) => "session_list_unreadable",
+            _ => "unknown",
+        };
+
+        private static object AgentWechatProcesses()
+        {
+            try
+            {
+                var versions = new SortedSet<string>(StringComparer.Ordinal);
+                int count = 0;
+                foreach (var name in new[] { "Weixin", "WeChat" })
+                    foreach (var process in Process.GetProcessesByName(name))
+                        using (process)
+                        {
+                            count++;
+                            try
+                            {
+                                var version = AgentDiagnosticReport.Version(process.MainModule?.FileVersionInfo.FileVersion);
+                                if (version != null) versions.Add(version);
+                            }
+                            catch { /* 读取不到版本不代表微信没有运行。 */ }
+                        }
+                return new { processCount = count, versions };
+            }
+            catch { return new { readStatus = "read_failed" }; }
         }
 
         private string BuildStatus(ApiResult status, ApiResult settings)
@@ -989,6 +1201,7 @@ namespace WhaleLauncher.Views
                         RedirectStandardError = true,
                         UseShellExecute = false,
                         CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden,
                         StandardOutputEncoding = Encoding.UTF8,
                         StandardErrorEncoding = Encoding.UTF8
                     };
@@ -1175,46 +1388,63 @@ namespace WhaleLauncher.Views
 
         private string NodeExe()
         {
-            var local = Path.Combine(_sup.BaseDir, "runtime", "node", "node.exe");
-            return File.Exists(local) ? local : "node";
+            return _sup.NodeExecutable;
         }
 
         private string PythonExe()
         {
-            var local = Path.Combine(_sup.BaseDir, "runtime", "python", "python.exe");
-            return File.Exists(local) ? local : "python";
+            return Path.Combine(_sup.BaseDir, "runtime", "python", "python.exe");
         }
 
-        private async Task<(int Code, string Output)> RunToolAsync(string exe, string args, int timeoutMs = 180000)
+        private async Task<(int Code, string Output)> RunToolAsync(string exe, IReadOnlyList<string> args, int timeoutMs = 180000)
         {
             try
             {
                 var psi = new ProcessStartInfo
                 {
                     FileName = exe,
-                    Arguments = args,
                     WorkingDirectory = _sup.BaseDir,
                     UseShellExecute = false,
                     CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    StandardErrorEncoding = Encoding.UTF8,
+                    StandardOutputEncoding = new UTF8Encoding(false),
+                    StandardErrorEncoding = new UTF8Encoding(false),
                 };
-                // Windows 上子 Python 默认用 GBK 打 stdout；uia-check 自己的提示会变乱码。
+                foreach (var arg in args) psi.ArgumentList.Add(arg);
+                // Windows 上 Python 默认用 GBK 打 stdout；PowerShell 脚本也统一按 UTF-8 输出。
                 psi.Environment["PYTHONIOENCODING"] = "utf-8";
                 psi.Environment["PYTHONUTF8"] = "1";
-                using var p = Process.Start(psi);
-                var so = p.StandardOutput.ReadToEndAsync();
-                var se = p.StandardError.ReadToEndAsync();
-                var ok = await Task.Run(() => p.WaitForExit(timeoutMs));
-                var text = (await so) + (await se);
-                if (!ok)
+                psi.Environment["PYTHONUNBUFFERED"] = "1";
+                var result = await ProcessRunner.RunAsync(psi, null, TimeSpan.FromMilliseconds(timeoutMs));
+                var text = (result.Output + result.Error).Trim();
+                if (!result.Started)
                 {
-                    try { p.Kill(true); } catch { }
-                    return (-1, text + "\n（超时，已中止）");
+                    text += "\n命令没有启动；请检查内置运行时和脚本路径。";
+                    return (-1, text.Trim());
                 }
-                return (p.ExitCode, text);
+                if (result.TimedOut)
+                {
+                    text += "\n（超时，已尝试终止进程树）";
+                    return (-1, text.Trim());
+                }
+                if (result.Cancelled)
+                {
+                    text += "\n（已取消）";
+                    return (-1, text.Trim());
+                }
+                if (!result.TerminationConfirmed)
+                {
+                    text += "\n（无法确认进程已退出，后续维护操作已停止）";
+                    return (-1, text.Trim());
+                }
+                if (!result.OutputComplete)
+                {
+                    text += "\n（输出没有完整排空，结果不完整）";
+                    return (-1, text.Trim());
+                }
+                return (result.ExitCode ?? -1, text);
             }
             catch (Exception ex)
             {
@@ -1222,49 +1452,137 @@ namespace WhaleLauncher.Views
             }
         }
 
-        private async void OnUiaCheck(object sender, RoutedEventArgs e)
+        private async Task RunOperationAsync(Button trigger, Func<Task> action, string failureTitle)
         {
-            MaintenanceHint.Text = "正在检查微信 UIA 控件树（3~15 秒）…";
+            if (_operationBusy) return;
+            _operationBusy = true;
+            SetOperationButtonsEnabled(false);
+            if (trigger != null) trigger.IsEnabled = false;
             try
             {
-                var (code, output) = await RunToolAsync(PythonExe(), "\"" + Path.Combine(_sup.BaseDir, "scripts", "tools", "uia-check.py") + "\"", 60000);
-                MaintenanceHint.Text = code == 0 ? "UIA 自检完成。" : "UIA 自检没通过，看窗口里的结论。";
-                AppDialog.ShowText("UIA 自检", output);
+                await action();
+            }
+            catch (Exception ex)
+            {
+                MaintenanceHint.Text = failureTitle;
+                _sup.SayWarn(failureTitle + "：" + ex.GetType().Name);
+                AppDialog.Show(Window.GetWindow(this), failureTitle + "：" + ex.Message, "诊断", danger: true);
             }
             finally
             {
-                if (MaintenanceHint.Text.StartsWith("正在检查")) MaintenanceHint.Text = "";
+                SetOperationButtonsEnabled(true);
+                _operationBusy = false;
             }
+        }
+
+        private void SetOperationButtonsEnabled(bool enabled)
+        {
+            BtnRecheck.IsEnabled = enabled;
+            BtnUiaCheck.IsEnabled = enabled;
+            BtnBackupMemory.IsEnabled = enabled;
+            BtnRestoreMemory.IsEnabled = enabled;
+            BtnFactoryReset.IsEnabled = enabled;
+            BtnExport.IsEnabled = enabled;
+        }
+
+        private static async Task<bool> IsTcpPortOpenAsync(int port)
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+            using var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(IPAddress.Loopback, port, cts.Token);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private async Task<bool> WaitForPortClosedAsync(TimeSpan timeout)
+        {
+            var deadline = DateTime.UtcNow + timeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (!await IsTcpPortOpenAsync(_sup.Port)) return true;
+                await Task.Delay(200);
+            }
+            return !await IsTcpPortOpenAsync(_sup.Port);
+        }
+
+        private async void OnUiaCheck(object sender, RoutedEventArgs e)
+        {
+            await RunOperationAsync(sender as Button, async () =>
+            {
+                var python = PythonExe();
+                var script = Path.Combine(_sup.BaseDir, "scripts", "tools", "uia-check.py");
+                if (!File.Exists(python))
+                {
+                    MaintenanceHint.Text = "UIA 自检失败";
+                    AppDialog.ShowText("UIA 自检失败",
+                        "缺少内置 Python：runtime\\python\\python.exe。\n请重新安装或修复鲸鲸运行时后再检查。");
+                    return;
+                }
+                if (!File.Exists(script))
+                {
+                    MaintenanceHint.Text = "UIA 自检失败";
+                    AppDialog.ShowText("UIA 自检失败", "缺少诊断脚本：scripts\\tools\\uia-check.py。");
+                    return;
+                }
+                MaintenanceHint.Text = "正在检查微信 UIA 控件树（3~15 秒）…";
+                var (code, output) = await RunToolAsync(python, new[] { script }, 60000);
+                MaintenanceHint.Text = code == 0 ? "UIA 检查完成。" : "UIA 检查未通过，看窗口里的结论。";
+                AppDialog.ShowText("UIA 自检", output);
+            }, "UIA 自检失败");
         }
 
         private async void OnBackupMemory(object sender, RoutedEventArgs e)
         {
-            var file = AppFilePicker.Save("备份记忆", ".json", "whale-memory-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
-            if (file == null) return;
+            await RunOperationAsync(sender as Button, async () =>
+            {
+                var file = AppFilePicker.Save("备份记忆", ".json", "whale-memory-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+                if (file == null) return;
+                var script = Path.Combine(_sup.BaseDir, "scripts", "memory-tool.js");
+                if (!File.Exists(script))
+                {
+                    MaintenanceHint.Text = "备份失败";
+                    AppDialog.ShowText("备份失败", "缺少 scripts\\memory-tool.js。");
+                    return;
+                }
 
-            MaintenanceHint.Text = "正在导出记忆…";
-            var (code, output) = await RunToolAsync(NodeExe(), "\"scripts/memory-tool.js\" export \"" + file + "\"");
-            if (code == 0)
-            {
-                MaintenanceHint.Text = "已备份到 " + file;
-                AppDialog.Show(Window.GetWindow(this), "已备份到：\n" + file + "\n\n默认不含 API Key；要连 Key 一起带走请用命令行加 --secrets。",
-                    "备份记忆");
-            }
-            else
-            {
-                MaintenanceHint.Text = "备份失败";
-                AppDialog.ShowText("备份失败", output);
-            }
+                MaintenanceHint.Text = "正在导出记忆…";
+                var (code, output) = await RunToolAsync(NodeExe(), new[] { script, "export", file });
+                if (code == 0)
+                {
+                    MaintenanceHint.Text = "已备份到 " + file;
+                    AppDialog.Show(Window.GetWindow(this), "已备份到：\n" + file + "\n\n默认不含 API Key；要连 Key 一起带走请用命令行加 --secrets。",
+                        "备份记忆");
+                }
+                else
+                {
+                    MaintenanceHint.Text = "备份失败";
+                    AppDialog.ShowText("备份失败", output);
+                }
+            }, "备份失败");
         }
 
-        private async Task<List<SnapItem>> LoadSnapshotsAsync()
+        private async Task<(List<SnapItem> Items, string Error)> LoadSnapshotsAsync()
         {
             var list = new List<SnapItem>();
-            var (code, output) = await RunToolAsync(NodeExe(), "\"scripts/memory-tool.js\" list --json");
-            if (code != 0) return list;
+            var script = Path.Combine(_sup.BaseDir, "scripts", "memory-tool.js");
+            if (!File.Exists(script))
+            {
+                return (list, "缺少 scripts\\memory-tool.js。");
+            }
+            var (code, output) = await RunToolAsync(NodeExe(), new[] { script, "list", "--json" });
+            if (code != 0)
+            {
+                return (list, string.IsNullOrWhiteSpace(output) ? "读取快照列表失败。" : output);
+            }
             var start = output.IndexOf('[');
             var end = output.LastIndexOf(']');
-            if (start < 0 || end <= start) return list;
+            if (start < 0 || end <= start) return (list, "记忆工具没有返回快照列表。");
             try
             {
                 using var doc = JsonDocument.Parse(output.Substring(start, end - start + 1));
@@ -1282,14 +1600,28 @@ namespace WhaleLauncher.Views
                     });
                 }
             }
-            catch { }
-            return list;
+            catch (Exception ex)
+            {
+                return (list, "快照列表格式错误：" + ex.GetType().Name);
+            }
+            return (list, "");
         }
 
         private async void OnRestoreMemory(object sender, RoutedEventArgs e)
         {
+            await RunOperationAsync(sender as Button, RestoreMemoryAsync, "恢复记忆失败");
+        }
+
+        private async Task RestoreMemoryAsync()
+        {
             MaintenanceHint.Text = "正在读取快照列表…";
-            var snaps = await LoadSnapshotsAsync();
+            var (snaps, listError) = await LoadSnapshotsAsync();
+            if (!string.IsNullOrEmpty(listError))
+            {
+                MaintenanceHint.Text = "读取快照失败";
+                AppDialog.ShowText("读取快照失败", listError);
+                return;
+            }
             MaintenanceHint.Text = snaps.Count == 0 ? "还没有自动快照，可以选外部备份文件恢复。" : "";
 
             var grid = new Grid { Margin = new Thickness(14), Height = 340 };
@@ -1331,15 +1663,19 @@ namespace WhaleLauncher.Views
                 "恢复记忆", danger: true, okText: "恢复"))
                 return;
 
-            if (_sup.NodeRunning || _sup.BridgeRunning)
+            MaintenanceHint.Text = "正在停止服务并确认退出…";
+            await _sup.StopAllAsync();
+            if (!await WaitForPortClosedAsync(TimeSpan.FromSeconds(8)))
             {
-                MaintenanceHint.Text = "正在停止内核…";
-                _sup.StopAll();
-                await Task.Delay(1200);
+                MaintenanceHint.Text = "恢复已取消";
+                AppDialog.ShowText("恢复已取消",
+                    "无法确认鲸鲸服务已经停止，未写入记忆。请先关闭启动器和后台内核/桥接后重试。");
+                return;
             }
 
             MaintenanceHint.Text = "正在恢复记忆…";
-            var (code, output) = await RunToolAsync(NodeExe(), "\"scripts/memory-tool.js\" restore \"" + chosen + "\"", 300000);
+            var script = Path.Combine(_sup.BaseDir, "scripts", "memory-tool.js");
+            var (code, output) = await RunToolAsync(NodeExe(), new[] { script, "restore", chosen }, 300000);
             if (code != 0)
             {
                 MaintenanceHint.Text = "恢复失败";
@@ -1354,28 +1690,80 @@ namespace WhaleLauncher.Views
             {
                 MaintenanceHint.Text = "正在启动…";
                 await _sup.StartAllAsync();
-                MaintenanceHint.Text = "已重新启动";
+                await Task.Delay(1000);
+                var after = await _sup.ProbeAsync();
+                if ((after.NodeUp || _sup.NodeRunning) && after.BrOnline)
+                {
+                    MaintenanceHint.Text = "已重新启动";
+                }
+                else
+                {
+                    var reason = string.IsNullOrWhiteSpace(_sup.LastStartFailure)
+                        ? (after.NodeUp ? "桥接尚未在线" : "内核尚未运行")
+                        : _sup.LastStartFailure;
+                    MaintenanceHint.Text = "记忆已恢复，但启动未完成：" + reason;
+                    AppDialog.Show(Window.GetWindow(this),
+                        "记忆已恢复，但内核或桥接没有正常起来：\n" + reason,
+                        "恢复记忆", danger: true);
+                }
             }
         }
 
         private async void OnFactoryReset(object sender, RoutedEventArgs e)
         {
+            await RunOperationAsync(sender as Button, FactoryResetAsync, "重置未完成");
+        }
+
+        private async Task FactoryResetAsync()
+        {
             if (!AppDialog.Confirm(Window.GetWindow(this),
                 "会清空：聊天记忆、API Key、人设调教、主人名单、网关令牌、所有设置。\n" +
                 "清空前会先自动备份到 backup\\reset-时间戳\\，但恢复要自己手动捞。",
-                "重置全部（恢复出厂）", okText: "继续")) return;
+                "重置全部（恢复出厂）", okText: "继续", critical: true)) return;
 
             if (!AppDialog.Confirm(Window.GetWindow(this),
                 "真的要清空所有数据和设置吗？\n这一步不可撤销，只能从 backup\\reset-* 手动恢复。",
                 "最后确认", danger: true, okText: "确定重置")) return;
 
+            MaintenanceHint.Text = "正在停止服务并确认退出…";
+            await _sup.StopAllAsync();
+            if (!await WaitForPortClosedAsync(TimeSpan.FromSeconds(8)))
+            {
+                MaintenanceHint.Text = "重置未完成";
+                AppDialog.ShowText("重置未完成",
+                    "无法确认鲸鲸服务已经停止，未删除数据。请先关闭启动器和后台内核/桥接后重试。");
+                return;
+            }
+            var lockInfo = _sup.InspectDataLock();
+            if (lockInfo.State == DataLockState.Busy
+                || lockInfo.State == DataLockState.Unknown
+                || lockInfo.State == DataLockState.Recovering
+                || lockInfo.State == DataLockState.GuardStale
+                || lockInfo.State == DataLockState.GuardUnknown)
+            {
+                MaintenanceHint.Text = "重置未完成";
+                AppDialog.ShowText("重置未完成",
+                    "数据目录仍被占用或状态无法确认，未删除数据。\n"
+                    + "状态：" + lockInfo.State
+                    + (lockInfo.Pid > 0 ? "，pid=" + lockInfo.Pid : "")
+                    + (string.IsNullOrEmpty(lockInfo.Detail) ? "" : "，detail=" + lockInfo.Detail));
+                return;
+            }
+
             MaintenanceHint.Text = "正在重置，别关窗口…";
+            var script = Path.Combine(_sup.BaseDir, "scripts", "factory-reset.ps1");
+            if (!File.Exists(script))
+            {
+                MaintenanceHint.Text = "重置未完成";
+                AppDialog.ShowText("重置未完成", "缺少 scripts\\factory-reset.ps1，未删除任何数据。");
+                return;
+            }
             var (code, output) = await RunToolAsync("powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -File \"scripts/factory-reset.ps1\" -Yes -NoStart", 300000);
+                new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Yes", "-NoStart" }, 300000);
             if (code != 0)
             {
-                MaintenanceHint.Text = "重置失败";
-                AppDialog.ShowText("重置失败", output);
+                MaintenanceHint.Text = "重置未完成";
+                AppDialog.ShowText("重置未完成", output + "\n\n数据可能仍有残留；请按上面原因处理后重试。");
                 return;
             }
             MaintenanceHint.Text = "已恢复出厂";

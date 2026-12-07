@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -9,7 +11,7 @@ using System.Windows.Controls;
 namespace WhaleLauncher.Views;
 
 // 读取只查本地缓存；互动会操作微信窗口，执行后必须由用户在微信里确认。
-public sealed partial class MomentsPage : UserControl
+public sealed partial class MomentsPage : UserControl, IPageSectionHost, IPendingSettings
 {
     static readonly (string Value, string Label)[] Actions = {
         ("like", "点赞"), ("unlike", "取消点赞"), ("comment", "评论"), ("reply", "回复评论"),
@@ -20,9 +22,50 @@ public sealed partial class MomentsPage : UserControl
     bool reading;
     bool loadingSettings;
     bool publishSettingsLoaded;
+    readonly SemaphoreSlim publishSaveGate = new(1);
+    sealed record PublishForm(bool FeatureEnabled, bool Enabled, bool WithImage, string Interval, string Limit);
+    PublishForm savedPublishForm;
     int viewGeneration;
     bool loadingPage;
     bool settingsLoaded;
+
+    // ── 区块元数据（P2）：ID 是稳定英文常量，标题只用于预览/诊断。 ──
+    // 页面按 Grid 行 + 左右两栏排版，区块分散在 6 个不同容器里，改子元素顺序不会
+    // 改变 Grid.Row / Grid.Column，所以一律 canMove:false，只开放显隐。
+    // 发表开关、前台与"未确认"提示、动态状态和故障原因所在的区块不可隐藏；
+    // 只有纯说明文字（*-help）允许隐藏——它们都是静态 TextBlock 或只改 Text 的提示，
+    // 宿主写 Visibility 不会覆盖业务动态显隐。
+    static readonly PageSectionDescriptor[] PageSections =
+    {
+        new PageSectionDescriptor("header", "页头", canHide: false, canMove: false),
+        new PageSectionDescriptor("intro", "页面说明（含前台操作提示）", canHide: false, canMove: false),
+        new PageSectionDescriptor("publish", "自动发表与配额", canHide: false, canMove: false),
+        new PageSectionDescriptor("read", "读取缓存与自动策略", canHide: false, canMove: false),
+        new PageSectionDescriptor("interact", "手动互动", canHide: false, canMove: false),
+        new PageSectionDescriptor("result", "读取结果与状态", canHide: false, canMove: false),
+        new PageSectionDescriptor("publish-help", "立即发表说明", canHide: true, canMove: false),
+        new PageSectionDescriptor("image-help", "配图说明", canHide: true, canMove: false),
+        new PageSectionDescriptor("read-help", "读取快照说明", canHide: true, canMove: false),
+        new PageSectionDescriptor("auto-like-help", "自动点赞筛选说明", canHide: true, canMove: false),
+    };
+
+    string IPageSectionHost.PageId => "moments";
+    IReadOnlyList<PageSectionDescriptor> IPageSectionHost.SectionDescriptors => PageSections;
+
+    // 绑定的只有元素本身：宿主不重建、不新增控件，也不碰任何业务动态 Visibility。
+    IReadOnlyList<PageSectionBinding> IPageSectionHost.SectionBindings => new[]
+    {
+        new PageSectionBinding("header", SectionHeader),
+        new PageSectionBinding("intro", SectionIntro),
+        new PageSectionBinding("publish", SectionPublish),
+        new PageSectionBinding("read", SectionRead),
+        new PageSectionBinding("interact", SectionInteract),
+        new PageSectionBinding("result", SectionResult),
+        new PageSectionBinding("publish-help", PublishHelpText),
+        new PageSectionBinding("image-help", ImageHelpText),
+        new PageSectionBinding("read-help", ReadHelpText),
+        new PageSectionBinding("auto-like-help", AutoLikeHelpText),
+    };
 
     public MomentsPage(RuntimeSupervisor supervisor)
     {
@@ -290,33 +333,52 @@ public sealed partial class MomentsPage : UserControl
                 TxtPublishInterval.Text = res.Prop("interval").ToString();
                 TxtPublishLimit.Text = res.Long("maxPerDay").ToString();
                 publishSettingsLoaded = true;
+                savedPublishForm = ReadPublishForm();
             }
             ShowPublishStatus(res);
         }
         finally { if (generation == viewGeneration) BtnRefreshPublish.IsEnabled = true; }
     }
 
-    async Task SavePublishAsync()
+    PublishForm ReadPublishForm() => new(ChkPublishFeature.IsChecked == true,
+        ChkPublish.IsChecked == true, ChkPublishImage.IsChecked == true, TxtPublishInterval.Text, TxtPublishLimit.Text);
+
+    public Task<bool> SavePendingSettingsAsync() => SavePublishAsync(onlyIfChanged: true);
+
+    async Task<bool> SavePublishAsync(bool onlyIfChanged = false)
     {
-        if (!double.TryParse(TxtPublishInterval.Text, out var interval) || !double.IsFinite(interval) || interval <= 0
-            || !int.TryParse(TxtPublishLimit.Text, out var maxPerDay) || maxPerDay < 0)
-        {
-            PublishStatus.Text = "间隔请填大于 0 的小时数（可填小数），每日上限填非负整数，0 表示不限。";
-            return;
-        }
-        var featureEnabled = ChkPublishFeature.IsChecked == true;
-        var enabled = featureEnabled && ChkPublish.IsChecked == true;
-        BtnSavePublish.IsEnabled = false;
+        await publishSaveGate.WaitAsync();
         try
         {
-            var res = await sup.SaveConfigurationAsync("/api/moments/publish-settings",
-                new { featureEnabled, enabled, withImage = ChkPublishImage.IsChecked == true, interval, maxPerDay });
-            if (!res.Ok) { PublishStatus.Text = Api.Message(res); return; }
+            var form = ReadPublishForm();
+            if (onlyIfChanged && (!publishSettingsLoaded || form == savedPublishForm)) return true;
+            if (!double.TryParse(form.Interval, out var interval) || !double.IsFinite(interval) || interval <= 0
+                || !int.TryParse(form.Limit, out var maxPerDay) || maxPerDay < 0)
+            {
+                PublishStatus.Text = "间隔请填大于 0 的小时数（可填小数），每日上限填非负整数，0 表示不限。";
+                return false;
+            }
+            BtnSavePublish.IsEnabled = false;
+            var res = await sup.SaveConfigurationAsync("/api/moments/publish-settings", new
+            {
+                featureEnabled = form.FeatureEnabled,
+                enabled = form.FeatureEnabled && form.Enabled,
+                withImage = form.WithImage,
+                interval,
+                maxPerDay,
+            });
+            if (!res.Ok) { PublishStatus.Text = "保存失败：" + Api.Message(res); return false; }
             publishSettingsLoaded = true;
-            ChkPublish.IsChecked = res.Bool("enabled");
+            savedPublishForm = form with { Enabled = res.Bool("enabled") };
+            if (ReadPublishForm() == form) ChkPublish.IsChecked = savedPublishForm.Enabled;
             ShowPublishStatus(res);
+            return true;
         }
-        finally { BtnSavePublish.IsEnabled = true; }
+        finally
+        {
+            BtnSavePublish.IsEnabled = true;
+            publishSaveGate.Release();
+        }
     }
 
     async Task TestPublishAsync()
