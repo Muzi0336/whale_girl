@@ -49,12 +49,15 @@ function wechatBridgeStatus(runtime, env = process.env) {
   }
   const cert = readCertification(runtime.config.root);
   const forced = env.WHALE_LINUX_BRIDGE_READY === '1';
+  const ready = Boolean((cert || forced) && incomplete.length === 0);
   return {
     backend: 'linux-atspi',
-    supported: Boolean(cert || forced),
+    supported: ready,
     clientVersion: String(env.WHALE_WECHAT_CLIENT_VERSION || cert?.wechatVersion || LINUX_WECHAT_VERSION),
-    reason: cert || forced
-      ? (incomplete.length ? `功能一致性未完成：${incomplete.join(', ')}` : '')
+    reason: ready
+      ? ''
+      : cert || forced
+        ? `功能一致性未完成：${incomplete.join(', ')}`
       : `Linux 微信桥尚未通过 ${LINUX_WECHAT_VERSION} 认证门禁`,
     featureParity: { complete: incomplete.length === 0, incomplete },
   };
