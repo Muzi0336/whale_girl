@@ -35,6 +35,11 @@
 
 ## 本地自检
 
+独立密钥可用性检查：在仓库目录执行 `/usr/bin/python3 -B -m bridge_linux.key_probe`。
+仅输出权限错误、数据库数及通过 HMAC 的密钥数，不保存或显示密钥、不启动微信。
+返回 `memory_access_denied` 时扫描尚未执行；可在正常桌面终端运行相同命令，
+区分代理进程权限与桌面进程权限。命令不会调整系统安全设置或提升权限。
+
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
 python3 -B -m bridge_linux --self-check
