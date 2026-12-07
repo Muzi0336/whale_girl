@@ -11,7 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -63,6 +63,64 @@ struct Processes {
     bridge: Option<Child>,
 }
 
+struct ProcessSpawner {
+    sender: mpsc::Sender<SpawnRequest>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+enum SpawnRequest {
+    Command {
+        command: Command,
+        reply: mpsc::Sender<std::io::Result<Child>>,
+    },
+    Shutdown,
+}
+
+impl ProcessSpawner {
+    fn new() -> Result<Self, ServiceError> {
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("whale-process-supervisor".to_owned())
+            .spawn(move || {
+                while let Ok(request) = receiver.recv() {
+                    match request {
+                        SpawnRequest::Command { mut command, reply } => {
+                            let _ = reply.send(command.spawn());
+                        }
+                        SpawnRequest::Shutdown => break,
+                    }
+                }
+            })
+            .map_err(|error| ServiceError::new(format!("创建进程 supervisor 失败：{error}")))?;
+        Ok(Self {
+            sender,
+            worker: Some(worker),
+        })
+    }
+
+    fn spawn(&self, command: Command) -> Result<Child, ServiceError> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(SpawnRequest::Command { command, reply })
+            .map_err(|_| ServiceError::new("进程 supervisor 已退出"))?;
+        response
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|error| {
+                ServiceError::new(format!("等待进程 supervisor 返回启动结果失败：{error}"))
+            })?
+            .map_err(|error| ServiceError::new(format!("启动子进程失败：{error}")))
+    }
+}
+
+impl Drop for ProcessSpawner {
+    fn drop(&mut self) {
+        let _ = self.sender.send(SpawnRequest::Shutdown);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum StopKind {
     Core,
@@ -82,6 +140,7 @@ pub struct ServiceController {
     environment: Vec<(String, String)>,
     timings: LifecycleTimings,
     mode: ServiceMode,
+    spawner: Mutex<Option<ProcessSpawner>>,
 }
 
 impl ServiceController {
@@ -93,6 +152,7 @@ impl ServiceController {
             environment: std::env::vars().collect(),
             timings: LifecycleTimings::default(),
             mode: ServiceMode::Auto,
+            spawner: Mutex::new(None),
         }
     }
 
@@ -215,8 +275,8 @@ impl ServiceController {
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(stderr));
         configure_child(&mut command);
-        let child = command
-            .spawn()
+        let child = self
+            .spawn_child(command)
             .map_err(|error| ServiceError::new(format!("启动微信桥失败：{error}")))?;
         guard.bridge = Some(child);
         drop(guard);
@@ -362,8 +422,8 @@ impl ServiceController {
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(stderr));
         configure_child(&mut command);
-        let child = command
-            .spawn()
+        let child = self
+            .spawn_child(command)
             .map_err(|error| ServiceError::new(format!("启动内核失败：{error}")))?;
         guard.core = Some(child);
         Ok(())
@@ -516,6 +576,20 @@ impl ServiceController {
         let mut command = Command::new(program);
         command.env_clear().envs(self.resolved_environment());
         command
+    }
+
+    fn spawn_child(&self, command: Command) -> Result<Child, ServiceError> {
+        let mut guard = self
+            .spawner
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if guard.is_none() {
+            *guard = Some(ProcessSpawner::new()?);
+        }
+        guard
+            .as_ref()
+            .ok_or_else(|| ServiceError::new("进程 supervisor 不可用"))?
+            .spawn(command)
     }
 
     fn resolved_environment(&self) -> Vec<(String, String)> {
@@ -1329,6 +1403,7 @@ mod tests {
             environment: env,
             timings,
             mode: ServiceMode::Auto,
+            spawner: Mutex::new(None),
         }
     }
 
@@ -1727,6 +1802,43 @@ mod tests {
         let rows = fs::read_to_string(&order).unwrap();
         let rows = rows.lines().collect::<Vec<_>>();
         assert_eq!(rows, vec!["bridge", "core"]);
+        assert!(wait_pid_gone(core));
+        assert!(wait_pid_gone(bridge));
+    }
+
+    #[test]
+    fn start_from_short_lived_worker_keeps_core_and_bridge_alive() {
+        let paths = temp_paths("short-lived-worker");
+        let order = paths.data_home.join("order.txt");
+        let core_pid = paths.data_home.join("core.pid");
+        let bridge_pid = paths.data_home.join("bridge.pid");
+        let node = write_core_fixture(&paths);
+        let python = write_bridge_fixture(&paths);
+        let health = HealthServer::start(&paths, Some(core_pid.clone()), 0, core_pid.clone());
+        fs::write(
+            paths.data_home.join("server-port.txt"),
+            health.port.to_string(),
+        )
+        .unwrap();
+        let env = fixture_env(&node, &python, &order, &core_pid, &bridge_pid);
+        let controller = Arc::new(controller_for_test(&paths, env, test_timings()));
+
+        let worker_controller = Arc::clone(&controller);
+        let worker = thread::spawn(move || worker_controller.start());
+        assert!(worker.join().unwrap().is_ok());
+        thread::sleep(Duration::from_millis(300));
+
+        assert!(
+            controller.core_running(),
+            "core died with the worker thread"
+        );
+        assert!(
+            controller.bridge_running(),
+            "bridge died with the worker thread"
+        );
+        let core = wait_for_file(&core_pid);
+        let bridge = wait_for_file(&bridge_pid);
+        drop(controller);
         assert!(wait_pid_gone(core));
         assert!(wait_pid_gone(bridge));
     }
