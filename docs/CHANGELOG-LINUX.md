@@ -17,3 +17,4 @@
 - AppImage 内置 Python 3.12、GI/PyGObject 与系统 dist-packages，不再要求宿主预装 GTK Python 绑定。
 - 新增 Linux 桥安全扫描：允许只读进程内存扫描候选数据库密钥，禁止写入内存、ptrace、代码注入和 Windows UIA 依赖。
 - 新增 Windows/Linux 功能一致性清单；未完成的微信能力会阻断 Linux Stable 认证。
+- Linux 打包工具固定到 `installer/linux/tools/`，deb/AppImage 默认输出到根目录 `download/`。

@@ -3,7 +3,13 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 MODE=both
-OUT="$ROOT/artifacts/linux"
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  OUT="$ROOT/artifacts/linux"
+else
+  OUT="$ROOT/download"
+fi
+TOOLS="$ROOT/installer/linux/tools"
+export PATH="$TOOLS:$PATH"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -130,14 +136,15 @@ EOF
   ln -sf usr/share/applications/whale-girl.desktop "$appdir/whale-girl.desktop"
   ln -sf usr/share/icons/hicolor/scalable/apps/whale-girl.svg "$appdir/whale-girl.svg"
   cp "$ROOT/tools/remote-console/public/icon.png" "$appdir/whale-girl.png"
-  command -v linuxdeploy >/dev/null || { echo "linuxdeploy is required for AppImage" >&2; exit 1; }
-  command -v linuxdeploy-plugin-gtk >/dev/null || { echo "linuxdeploy-plugin-gtk is required for AppImage" >&2; exit 1; }
-  ARCH=x86_64 DEPLOY_GTK_VERSION=4 linuxdeploy --appdir "$appdir" --plugin gtk
-  local appimagetool="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
-  local runtime="${APPIMAGE_RUNTIME_FILE:-$ROOT/runtime-x86_64}"
+  local linuxdeploy="$TOOLS/linuxdeploy-x86_64.AppImage"
+  local gtk_plugin="$TOOLS/linuxdeploy-plugin-gtk"
+  local appimagetool="${APPIMAGETOOL:-$TOOLS/appimagetool-x86_64.AppImage}"
+  local runtime="${APPIMAGE_RUNTIME_FILE:-$TOOLS/runtime-x86_64}"
+  [[ -x "$linuxdeploy" && -x "$gtk_plugin" ]] || { echo "repository AppImage tools are missing" >&2; exit 1; }
+  ARCH=x86_64 DEPLOY_GTK_VERSION=4 APPIMAGE_EXTRACT_AND_RUN=1 "$linuxdeploy" --appdir "$appdir" --plugin gtk
   [[ -n "$appimagetool" && -x "$appimagetool" ]] || { echo "appimagetool is required for AppImage" >&2; exit 1; }
   [[ -f "$runtime" ]] || { echo "AppImage runtime file is required (APPIMAGE_RUNTIME_FILE)" >&2; exit 1; }
-  ARCH=x86_64 "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
+  ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$appimagetool" --no-appstream --runtime-file "$runtime" "$appdir" "$OUT/WhaleGirl-${VER}-x86_64.AppImage"
 }
 
 [[ "$MODE" == deb || "$MODE" == both ]] && build_deb

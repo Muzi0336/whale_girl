@@ -98,24 +98,15 @@ jobs:
       - name: GTK 自检
         run: PYTHONPATH=linux python3 -B -m whale_gtk --self-check
 
-      - name: 准备 linuxdeploy（AppImage）
-        if: github.event_name != 'pull_request'
+      - name: 准备仓库内 Linux 打包工具
         run: |
-          mkdir -p "$RUNNER_TEMP/linuxdeploy"
-          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/linuxdeploy" \
-            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/linuxdeploy-plugin-gtk" \
-            https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh \
-            || curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/linuxdeploy-plugin-gtk" \
-            https://ghproxy.net/https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh
-          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/appimagetool" \
-            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          curl -L --fail --retry 3 -o "$RUNNER_TEMP/linuxdeploy/runtime-x86_64" \
-            https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
-          chmod +x "$RUNNER_TEMP/linuxdeploy/"*
-          echo "APPIMAGETOOL=$RUNNER_TEMP/linuxdeploy/appimagetool" >> "$GITHUB_ENV"
-          echo "APPIMAGE_RUNTIME_FILE=$RUNNER_TEMP/linuxdeploy/runtime-x86_64" >> "$GITHUB_ENV"
-          echo "$RUNNER_TEMP/linuxdeploy" >> "$GITHUB_PATH"
+          chmod +x installer/linux/tools/linuxdeploy-x86_64.AppImage
+          chmod +x installer/linux/tools/appimagetool-x86_64.AppImage
+          chmod +x installer/linux/tools/linuxdeploy-plugin-gtk
+          (cd installer/linux/tools && sha256sum -c CHECKSUMS.sha256)
+          echo "APPIMAGETOOL=$GITHUB_WORKSPACE/installer/linux/tools/appimagetool-x86_64.AppImage" >> "$GITHUB_ENV"
+          echo "APPIMAGE_RUNTIME_FILE=$GITHUB_WORKSPACE/installer/linux/tools/runtime-x86_64" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/installer/linux/tools" >> "$GITHUB_PATH"
 
       - name: 构建 deb
         run: bash linux/scripts/build-package.sh --mode deb
