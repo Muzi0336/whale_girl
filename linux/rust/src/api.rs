@@ -143,8 +143,7 @@ impl BoundApi<'_> {
 }
 
 impl ApiClient {
-    /// Low-level fixed-URL client. Callers using `new` own workspace identity
-    /// verification; production Linux code should use `from_paths`.
+    /// Low-level fixed-URL client. Production callers own identity verification.
     pub fn new(base_url: impl Into<String>) -> Result<Self, ApiError> {
         Ok(Self {
             endpoint: Endpoint::parse(&base_url.into())?,
@@ -169,6 +168,22 @@ impl ApiClient {
             }),
             timeout: Duration::from_secs(10),
         }
+    }
+
+    pub fn from_paths_with_port(paths: &Paths, port: u16) -> Result<Self, ApiError> {
+        parse_port(&port.to_string())?;
+        Ok(Self {
+            endpoint: Endpoint {
+                host: "127.0.0.1".to_owned(),
+                port,
+            },
+            port_file: None,
+            identity: Some(WorkspaceIdentity {
+                config_file: paths.config_file(),
+                settings_file: paths.data_home.join("settings.json"),
+            }),
+            timeout: Duration::from_secs(10),
+        })
     }
 
     #[cfg(test)]
@@ -882,6 +897,42 @@ mod tests {
         let client = ApiClient::from_paths(&paths);
         client.verify_workspace().unwrap();
         handle.join().unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn explicit_port_keeps_workspace_identity_verification() {
+        let root = temp_root("fixed-port-identity");
+        let paths = Paths {
+            app_root: root.join("app"),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+        };
+        fs::create_dir_all(&paths.data_home).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let body = format!(
+            "{{\"ok\":true,\"configFile\":\"{}\",\"settingsFile\":\"{}\"}}",
+            paths.config_file().display(),
+            paths.data_home.join("settings.json").display()
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request = read_request(&mut stream);
+            assert!(request.starts_with("GET /api/config "));
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+        let client = ApiClient::from_paths_with_port(&paths, port).unwrap();
+        client.verify_workspace().unwrap();
+        handle.join().unwrap();
+        assert_eq!(
+            ApiClient::from_paths_with_port(&paths, 0).unwrap_err().code,
+            "invalid_url"
+        );
         let _ = fs::remove_dir_all(root);
     }
 
