@@ -11,38 +11,181 @@ function runtime(root) {
   return { config: { root } };
 }
 
-test('Linux 微信桥默认因认证缺失而关闭', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bridge-status-'));
-  if (process.platform !== 'linux') return;
-  const status = wechatBridgeStatus(runtime(root), {});
-  assert.equal(status.backend, 'linux-atspi');
-  assert.equal(status.supported, false);
-  assert.equal(status.clientVersion, LINUX_WECHAT_VERSION);
+function tempRoot(t, prefix) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'linux'));
+  return root;
+}
+
+function writeParity(root, value) {
+  fs.writeFileSync(
+    path.join(root, 'linux', 'feature-parity.json'),
+    typeof value === 'string' ? value : JSON.stringify(value),
+  );
+}
+
+function writeCert(root, value) {
+  fs.writeFileSync(
+    path.join(root, 'linux', 'bridge-certification.json'),
+    typeof value === 'string' ? value : JSON.stringify(value),
+  );
+}
+
+test('Windows 缺 feature-parity 时保持原输出形状且 complete=true', (t) => {
+  const root = tempRoot(t, 'whale-win-shape-');
+  const status = wechatBridgeStatus(runtime(root), {}, 'win32');
+  assert.deepEqual(Object.keys(status).sort(), [
+    'backend',
+    'clientVersion',
+    'featureParity',
+    'reason',
+    'supported',
+  ]);
+  assert.equal(status.backend, 'windows-uia');
+  assert.equal(status.supported, true);
+  assert.equal(status.clientVersion, null);
+  assert.deepEqual(status.featureParity, { complete: true, incomplete: [] });
 });
 
-test('认证文件只接受目标微信版本', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bridge-cert-'));
-  fs.mkdirSync(path.join(root, 'linux'));
-  fs.writeFileSync(path.join(root, 'linux', 'bridge-certification.json'),
-    JSON.stringify({ certified: true, wechatVersion: LINUX_WECHAT_VERSION }));
-  if (process.platform !== 'linux') return;
-  assert.equal(wechatBridgeStatus(runtime(root), {}).supported, true);
-  fs.writeFileSync(path.join(root, 'linux', 'bridge-certification.json'),
-    JSON.stringify({ certified: true, wechatVersion: '9.9.9' }));
-  assert.equal(wechatBridgeStatus(runtime(root), {}).supported, false);
-});
-
-test('状态接口暴露 Linux 功能一致性缺口', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-bridge-parity-'));
-  fs.mkdirSync(path.join(root, 'linux'));
-  fs.writeFileSync(path.join(root, 'linux', 'feature-parity.json'), JSON.stringify({
+test('Windows 有效 feature-parity 仍按原逻辑计算缺口', (t) => {
+  const root = tempRoot(t, 'whale-win-parity-');
+  writeParity(root, {
     features: [
       { id: 'status', required: true, linux: 'implemented' },
       { id: 'voice-send', required: true, linux: 'certification-required' },
     ],
-  }));
-  if (process.platform !== 'linux') return;
-  const status = wechatBridgeStatus(runtime(root), {});
-  assert.equal(status.featureParity.complete, false);
-  assert.deepEqual(status.featureParity.incomplete, ['voice-send']);
+  });
+  const status = wechatBridgeStatus(runtime(root), {}, 'win32');
+  assert.deepEqual(Object.keys(status).sort(), [
+    'backend',
+    'clientVersion',
+    'featureParity',
+    'reason',
+    'supported',
+  ]);
+  assert.deepEqual(status.featureParity, { complete: false, incomplete: ['voice-send'] });
+});
+
+test('非 Linux 不支持分支不暴露 Linux 专用认证字段', (t) => {
+  const root = tempRoot(t, 'whale-other-shape-');
+  const status = wechatBridgeStatus(runtime(root), {}, 'darwin');
+  assert.deepEqual(Object.keys(status).sort(), [
+    'backend',
+    'clientVersion',
+    'featureParity',
+    'reason',
+    'supported',
+  ]);
+  assert.equal(status.backend, 'unsupported');
+  assert.deepEqual(status.featureParity, { complete: false, incomplete: [] });
+});
+
+test('Linux feature-parity 缺失、空数组和 JSON 畸形均 fail-closed', (t) => {
+  const cases = [
+    { name: 'missing', write: () => {}, status: 'missing' },
+    { name: 'empty', write: (root) => writeParity(root, { features: [] }), status: 'empty' },
+    { name: 'malformed', write: (root) => writeParity(root, '{'), status: 'malformed' },
+  ];
+  for (const item of cases) {
+    const root = tempRoot(t, `whale-linux-${item.name}-`);
+    item.write(root);
+    const status = wechatBridgeStatus(runtime(root), {}, 'linux');
+    assert.equal(status.supported, false, item.name);
+    assert.equal(status.runnable, false, item.name);
+    assert.equal(status.clientVersion, null, item.name);
+    assert.equal(status.featureParity.complete, false, item.name);
+    assert.equal(status.featureParity.status, item.status, item.name);
+  }
+});
+
+test('Linux feature-parity 条目畸形、features 非数组或重复 id 时 fail-closed', (t) => {
+  const cases = [
+    { name: 'non-array', value: { features: {} } },
+    { name: 'malformed-entry', value: { features: [null] } },
+    { name: 'missing-id', value: { features: [{ required: true, linux: 'implemented' }] } },
+    {
+      name: 'duplicate-id',
+      value: {
+        features: [
+          { id: 'status', required: true, linux: 'implemented' },
+          { id: 'status', required: true, linux: 'implemented' },
+        ],
+      },
+    },
+  ];
+  for (const item of cases) {
+    const root = tempRoot(t, `whale-linux-${item.name}-`);
+    writeParity(root, item.value);
+    const status = wechatBridgeStatus(runtime(root), {}, 'linux');
+    assert.equal(status.featureParity.complete, false, item.name);
+    assert.equal(status.featureParity.status, 'invalid', item.name);
+    assert.equal(status.runnable, false, item.name);
+    assert.equal(status.supported, false, item.name);
+  }
+});
+
+test('Linux runnable 只表示可尝试启动，且 clientVersion 不用目标版本冒充', (t) => {
+  const root = tempRoot(t, 'whale-linux-attempt-');
+  writeParity(root, {
+    features: [
+      { id: 'status', required: true, linux: 'implemented' },
+      { id: 'voice-send', required: true, linux: 'certification-required' },
+    ],
+  });
+  const status = wechatBridgeStatus(runtime(root), { WHALE_LINUX_BRIDGE_READY: '1' }, 'linux');
+  assert.equal(status.clientVersion, null);
+  assert.equal(status.runnable, true);
+  assert.equal(status.supported, false);
+  assert.equal(status.testBridge.runnable, true);
+  assert.equal(status.testBridge.verified, false);
+  assert.match(status.testBridge.reason, /未运行验证/);
+  assert.doesNotMatch(status.testBridge.reason, /可运行测试桥|已就绪/);
+});
+
+test('Linux env clientVersion 可上报，但 WHALE_LINUX_BRIDGE_READY 不能绕过认证', (t) => {
+  const root = tempRoot(t, 'whale-linux-env-');
+  writeParity(root, {
+    features: [{ id: 'status', required: true, linux: 'implemented' }],
+  });
+  const status = wechatBridgeStatus(runtime(root), {
+    WHALE_LINUX_BRIDGE_READY: '1',
+    WHALE_WECHAT_CLIENT_VERSION: '4.1.13.30',
+  }, 'linux');
+  assert.equal(status.clientVersion, '4.1.13.30');
+  assert.equal(status.supported, false);
+  assert.equal(status.certification.verified, false);
+});
+
+test('Linux 完整 parity 加真实认证才 supported，测试桥仍标记未实测', (t) => {
+  const root = tempRoot(t, 'whale-linux-supported-');
+  writeParity(root, {
+    features: [{ id: 'status', required: true, linux: 'implemented' }],
+  });
+  writeCert(root, { certified: true, wechatVersion: LINUX_WECHAT_VERSION });
+  const status = wechatBridgeStatus(runtime(root), {}, 'linux');
+  assert.equal(status.featureParity.complete, true);
+  assert.equal(status.supported, true);
+  assert.equal(status.clientVersion, LINUX_WECHAT_VERSION);
+  assert.equal(status.certification.required, true);
+  assert.equal(status.certification.verified, true);
+  assert.equal(status.testBridge.runnable, true);
+  assert.equal(status.testBridge.verified, false);
+  assert.match(status.testBridge.reason, /未运行验证/);
+});
+
+test('Linux 认证版本不符或畸形时 supported=false', (t) => {
+  const root = tempRoot(t, 'whale-linux-cert-invalid-');
+  writeParity(root, {
+    features: [{ id: 'status', required: true, linux: 'implemented' }],
+  });
+  writeCert(root, { certified: true, wechatVersion: '9.9.9' });
+  let status = wechatBridgeStatus(runtime(root), {}, 'linux');
+  assert.equal(status.supported, false);
+  assert.equal(status.clientVersion, null);
+  assert.equal(status.certification.status, 'version-mismatch');
+  writeCert(root, '{');
+  status = wechatBridgeStatus(runtime(root), {}, 'linux');
+  assert.equal(status.supported, false);
+  assert.equal(status.certification.status, 'malformed');
 });
