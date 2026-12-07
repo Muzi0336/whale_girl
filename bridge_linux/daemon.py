@@ -23,6 +23,7 @@ from .db import (
     scan_process_memory,
 )
 from .paths import bridge_outbox_file, bridge_state_file, config_file, kernel_base_url, secure_dir
+from .settings import inbound_token
 from .version_gate import check_client_version
 
 STOP = False
@@ -529,9 +530,9 @@ def run() -> int:
     account = select_account_for_process(accounts, config, pid)
     if account is None:
         raise RuntimeError("没有可用的 Linux 微信账号目录，或配置账号无法唯一匹配")
-    token = str(((config.get("gateway") or {}).get("wechat") or {}).get("inboundToken") or "")
+    token = inbound_token(config)
     if not token:
-        raise RuntimeError("gateway.wechat.inboundToken 为空，拒绝调用本地 webhook")
+        raise RuntimeError("gateway_wechat_inbound_token_empty：显式空 token，拒绝调用本地 webhook")
     state_path = bridge_state_file()
     state = load_state(state_path)
     outbox_path = bridge_outbox_file()

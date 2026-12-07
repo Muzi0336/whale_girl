@@ -28,6 +28,7 @@
 
 - Linux 账号 API 在 `wechat.dbDir` 未配置时会自动发现 `~/文档/xwechat_files` 等明确候选；配置值始终优先。Node 与 Python daemon 统一支持标准账号目录、嵌套 `xwechat_files`、直填账号目录和直填 `db_storage` 四种布局。
 - Linux「刷新账号」改为纯目录只读扫描，不再启动 Windows Python 桥、不启动或重启微信、不读取内存昵称；`accounts.json` 以初始 `0600` 的独占临时文件原子替换，失败返回明确错误码。Windows 仍保留原扫描流程。
+- Linux daemon 的 webhook token 语义与 Windows 对齐：配置缺少 `gateway.wechat.inboundToken` 时使用本地默认值，显式 `""`/`null` 仍拒绝启动，不会把显式空值静默改成默认 token。
 - Linux daemon 按微信 PID 实际打开的数据目录选择账号，多账号无法唯一证明时拒绝猜测；数据库轮询先判断消息是否新于游标，再过滤本人、非文本和系统消息，避免旧消息让游标倒退后重复触发 webhook。
 - 桥接 state/outbox 使用同目录随机临时文件、`O_EXCL|O_NOFOLLOW`、`0600` 创建后原子替换；heartbeat 和数据库轮询失败只记录稳定的 HTTP status、API path 或错误 code，不输出 token、账号、会话 ID 或正文。
 - 真实 AT-SPI 收发、通用会话发送目标和方向识别仍未通过真机验收；默认自动发送保持关闭，不能把当前 filehelper 测试路径当作 Win 功能等价。
