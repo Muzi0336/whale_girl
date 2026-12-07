@@ -90,6 +90,30 @@ def _find_wechat_pid() -> int:
     return 0
 
 
+def _can_read_memory(pid: int) -> bool:
+    try:
+        fd = os.open(f"/proc/{pid}/mem", os.O_RDONLY)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
+def _stop_wechat(pid: int) -> None:
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return
+    for _ in range(20):
+        if _find_wechat_pid() != pid:
+            return
+        time.sleep(0.2)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
 def run() -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -98,23 +122,34 @@ def run() -> int:
     if not accounts:
         raise RuntimeError("没有找到 Linux 微信账号目录")
     account = accounts[0]
+    print(f"[bridge] client={client.version} account={account.account}", flush=True)
     pid = _find_wechat_pid()
     launched = False
+    if pid and not _can_read_memory(pid):
+        print(f"[bridge] existing wechat pid={pid} is not memory-readable; restarting under bridge", flush=True)
+        _stop_wechat(pid)
+        pid = 0
     if not pid:
         pid = launch_wechat(client.executable)
         launched = True
+        print(f"[bridge] launched wechat pid={pid}", flush=True)
         time.sleep(8)
+    else:
+        print(f"[bridge] existing wechat pid={pid}", flush=True)
     keys = scan_process_memory(pid, account, marker_only=True)
     if not keys:
         hint = "由桥接启动并保持父进程关系" if launched else "关闭微信后从鲸鲸重新启动"
         raise RuntimeError(f"未找到 SQLCipher 密钥；请确认微信已登录，并{hint}")
+    print(f"[bridge] database keys={len(keys)}", flush=True)
     workdir = decrypt_account(account, keys)
+    print(f"[bridge] decrypted workspace={workdir}", flush=True)
     state_path = _state_file()
     state = _load_json(state_path, {"last": {}})
     sender = AtspiWechat()
     config = _load_json(_config_file(), {})
     token = str(((config.get("gateway") or {}).get("wechat") or {}).get("inboundToken") or "")
     own = account.account.rsplit("_", 1)[0]
+    print("[bridge] polling started", flush=True)
     while not STOP:
         _heartbeat(account, pid)
         sessions = read_sessions(workdir)
@@ -144,8 +179,9 @@ def run() -> int:
                     result = _post("/webhook/wechat", payload, token)
                     for bubble in result.get("bubbles") or ([result["reply"]] if result.get("reply") else []):
                         sender.send_text(str(bubble))
-                except Exception:
-                    pass
+                    print(f"[bridge] handled chat={username} msg={message['local_id']} action={result.get('action')}", flush=True)
+                except Exception as exc:
+                    print(f"[bridge] send failed chat={username} msg={message['local_id']}: {type(exc).__name__}: {exc}", flush=True)
                 state.setdefault("last", {})[username] = message["local_id"]
                 changed = True
         if changed:
