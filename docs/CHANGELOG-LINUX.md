@@ -22,7 +22,7 @@
 - Linux 功能一致性清单缺失、JSON 畸形、`features` 非数组、空数组、条目畸形或重复 id 时全部 fail-closed，不再把空清单当作 complete。
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
-- `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
+- 功能清单按真实代码状态区分 `implemented`、`backend-only`、`not-implemented`、`certification-required`；配置/后端准备不等同于 Linux 端到端完成。plugins 仍缺市场下载、安装 UI、运行和主题，stickers/moments/voice/reminders/account-switch 仍缺原生执行链；mention/image/sticker/voice 发送与 contacts-sync 未实现；text-send/message-receive 仍待真实认证。
 - deb 用户服务已配置 supervisor 启动命令和停止策略（mixed kill、20 秒 stop timeout）；Rust `--service` 已接入 supervisor，但 deb 包内及重新登录后的端到端自启仍未验收，当前不能作为已验收的 headless 自启功能交付。
 - Rust core/bridge 现统一由持久的 process supervisor 线程创建，修复 GUI 启动工作线程结束时误触发 `PR_SET_PDEATHSIG`、导致已就绪内核随后退出的问题；controller 退出仍按 bridge、core 顺序回收子进程组，supervisor 回包断连时也会回收已创建的 child。
 - 自定义 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME` 会持久化到用户 systemd 的 managed drop-in：`$XDG_CONFIG_HOME/systemd/user/whale-girl.service.d/90-whale-girl-paths.conf`，权限 `0600`；默认路径不生成 drop-in。

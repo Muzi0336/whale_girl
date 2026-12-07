@@ -4,6 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const LINUX_WECHAT_VERSION = '4.1.13.29';
+const FEATURE_STATUSES = new Set([
+  'implemented',
+  'backend-only',
+  'not-implemented',
+  'certification-required',
+]);
 
 function readCertification(root) {
   const file = path.join(root, 'linux', 'bridge-certification.json');
@@ -45,7 +51,17 @@ function readCertification(root) {
 }
 
 function parityFailure(status, reason) {
-  return { valid: false, complete: false, status, reason, incomplete: [], count: 0 };
+  return {
+    valid: false,
+    complete: false,
+    status,
+    reason,
+    backendOnly: [],
+    notImplemented: [],
+    certificationRequired: [],
+    incomplete: [],
+    count: 0,
+  };
 }
 
 function readLegacyFeatureParity(root) {
@@ -90,6 +106,9 @@ function readFeatureParity(root) {
     return parityFailure('empty', 'feature-parity.json 没有功能条目');
   }
   const ids = new Set();
+  const backendOnly = [];
+  const notImplemented = [];
+  const certificationRequired = [];
   const incomplete = [];
   for (const item of value.features) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -100,15 +119,28 @@ function readFeatureParity(root) {
     if (typeof item.required !== 'boolean' || typeof item.linux !== 'string' || !item.linux.trim()) {
       return parityFailure('invalid', `feature-parity.json 的功能条目 ${id} 结构无效`);
     }
+    if (!FEATURE_STATUSES.has(item.linux)) {
+      return parityFailure('invalid', `feature-parity.json 的功能条目 ${id} 使用了未知或空状态：${item.linux}`);
+    }
     if (ids.has(id)) return parityFailure('invalid', `feature-parity.json 存在重复 id：${id}`);
     ids.add(id);
+    if (item.linux === 'backend-only') backendOnly.push(id);
+    if (item.linux === 'not-implemented') notImplemented.push(id);
+    if (item.linux === 'certification-required') certificationRequired.push(id);
     if (item.required && item.linux !== 'implemented') incomplete.push(id);
   }
+  const reasons = [];
+  if (backendOnly.length) reasons.push(`仅后端准备：${backendOnly.join(', ')}`);
+  if (notImplemented.length) reasons.push(`尚未实现：${notImplemented.join(', ')}`);
+  if (certificationRequired.length) reasons.push(`待真实认证：${certificationRequired.join(', ')}`);
   return {
     valid: true,
     complete: incomplete.length === 0,
     status: incomplete.length === 0 ? 'complete' : 'incomplete',
-    reason: incomplete.length === 0 ? '' : `功能一致性未完成：${incomplete.join(', ')}`,
+    reason: reasons.join('；'),
+    backendOnly,
+    notImplemented,
+    certificationRequired,
     incomplete,
     count: value.features.length,
   };

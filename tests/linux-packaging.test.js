@@ -88,14 +88,30 @@ test('AppImage 工具校验在 build_appimage 前从 tools 目录执行', () => 
   }
 });
 
-test('text-send 和 mention-send 仍标记认证必需', () => {
+test('feature parity 按真实代码状态精确分类', () => {
   const parity = JSON.parse(read('linux/feature-parity.json'));
   const byId = new Map(parity.features.map((feature) => [feature.id, feature]));
+  assert.equal(parity.statusDefinitions.implemented.length > 0, true);
+  assert.equal(parity.statusDefinitions['backend-only'].length > 0, true);
+  assert.equal(parity.statusDefinitions['not-implemented'].length > 0, true);
+  assert.equal(parity.statusDefinitions['certification-required'].length > 0, true);
+  for (const id of ['plugins', 'stickers', 'moments', 'voice', 'reminders', 'account-switch']) {
+    assert.equal(byId.get(id).linux, 'backend-only', id);
+  }
+  for (const id of ['mention-send', 'image-send', 'sticker-send', 'voice-send', 'contacts-sync']) {
+    assert.equal(byId.get(id).linux, 'not-implemented', id);
+  }
+  for (const id of ['text-send', 'message-receive']) {
+    assert.equal(byId.get(id).linux, 'certification-required', id);
+  }
+  for (const id of ['status', 'start-stop', 'model-settings', 'persona', 'diagnostics', 'settings']) {
+    assert.equal(byId.get(id).linux, 'implemented', id);
+  }
   assert.equal(byId.get('text-send').linux, 'certification-required');
-  assert.equal(byId.get('mention-send').linux, 'certification-required');
+  assert.equal(byId.get('mention-send').linux, 'not-implemented');
   assert.notEqual(byId.get('text-send').linux, 'implemented');
   assert.notEqual(byId.get('mention-send').linux, 'implemented');
-  assert.match(read('docs/CHANGELOG-LINUX.md'), /text-send.*mention-send.*代码\/测试/s);
+  assert.match(read('docs/CHANGELOG-LINUX.md'), /配置\/后端准备.*端到端完成/s);
 });
 
 test('Linux staging 固定在唯一 build-* 目录且不删除工作区', () => {

@@ -10,8 +10,10 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
 `server.js` 与回环 `/api/*`，不启动 WebUI。当前 Rust UI 尚未完成，也尚未最终打包；
 现有 Python GTK4 入口继续随包保留，供迁移和自检使用。
 
-微信桥当前只有文本发送代码/测试准备。`text-send`、`mention-send` 和接收能力都需要
-真实微信客户端认证；当前没有 mention 发送实现，也未完成真机验收。
+功能清单按真实代码状态区分 `implemented`、`backend-only`、`not-implemented` 和
+`certification-required`。配置或后端准备不等于端到端完成：plugins 仍缺市场下载、
+安装 UI、运行和主题；stickers/moments/voice/reminders/account-switch 仍缺 Linux
+原生执行链；mention/image/sticker/voice 发送与 contacts-sync 未实现。
 
 当前真实客户端未暴露 AT-SPI 无障碍树，且只读进程内存访问被拒；真实收发尚未验证，
 认证和真机验收均未完成。
@@ -61,8 +63,8 @@ deb 默认通过 user service 启动 supervisor，AppImage 使用包内私有子
 ## 微信桥认证
 
 `bridge_linux/` 严格识别微信 `4.1.13.29`，通过 AT-SPI 发送文本，通过只读
-SQLCipher 工具准备消息接收。`text-send` 与 `mention-send` 在当前清单中均为
-`certification-required`，只有代码/测试，不代表真机通过。真实客户端验收完成前不会生成
+SQLCipher 工具准备消息接收。`text-send` 与 `message-receive` 仍为
+`certification-required`，不代表真机通过。真实客户端验收完成前不会生成
 `linux/bridge-certification.json`，因此：
 
 - `/api/status` 的 `wechatBridge.supported` 为 `false`

@@ -104,6 +104,7 @@ test('Linux feature-parity 条目畸形、features 非数组或重复 id 时 fai
     { name: 'non-array', value: { features: {} } },
     { name: 'malformed-entry', value: { features: [null] } },
     { name: 'missing-id', value: { features: [{ required: true, linux: 'implemented' }] } },
+    { name: 'unknown-status', value: { features: [{ id: 'status', required: true, linux: 'partial' }] } },
     {
       name: 'duplicate-id',
       value: {
@@ -130,17 +131,44 @@ test('Linux runnable 只表示可尝试启动，且 clientVersion 不用目标�
   writeParity(root, {
     features: [
       { id: 'status', required: true, linux: 'implemented' },
-      { id: 'voice-send', required: true, linux: 'certification-required' },
+      { id: 'voice-send', required: true, linux: 'not-implemented' },
     ],
   });
   const status = wechatBridgeStatus(runtime(root), { WHALE_LINUX_BRIDGE_READY: '1' }, 'linux');
   assert.equal(status.clientVersion, null);
   assert.equal(status.runnable, true);
   assert.equal(status.supported, false);
+  assert.deepEqual(status.featureParity.backendOnly, []);
+  assert.deepEqual(status.featureParity.notImplemented, ['voice-send']);
+  assert.deepEqual(status.featureParity.certificationRequired, []);
+  assert.deepEqual(status.featureParity.incomplete, ['voice-send']);
+  assert.match(status.featureParity.reason, /尚未实现/);
   assert.equal(status.testBridge.runnable, true);
   assert.equal(status.testBridge.verified, false);
   assert.match(status.testBridge.reason, /未运行验证/);
   assert.doesNotMatch(status.testBridge.reason, /可运行测试桥|已就绪/);
+});
+
+test('Linux backend-only、not-implemented 和 certification-required 分类可区分', (t) => {
+  const root = tempRoot(t, 'whale-linux-categories-');
+  writeParity(root, {
+    features: [
+      { id: 'status', required: true, linux: 'implemented' },
+      { id: 'plugins', required: true, linux: 'backend-only' },
+      { id: 'mention-send', required: true, linux: 'not-implemented' },
+      { id: 'text-send', required: true, linux: 'certification-required' },
+    ],
+  });
+  const status = wechatBridgeStatus(runtime(root), {}, 'linux');
+  assert.equal(status.supported, false);
+  assert.equal(status.runnable, true);
+  assert.deepEqual(status.featureParity.backendOnly, ['plugins']);
+  assert.deepEqual(status.featureParity.notImplemented, ['mention-send']);
+  assert.deepEqual(status.featureParity.certificationRequired, ['text-send']);
+  assert.deepEqual(status.featureParity.incomplete, ['plugins', 'mention-send', 'text-send']);
+  assert.match(status.featureParity.reason, /仅后端准备/);
+  assert.match(status.featureParity.reason, /尚未实现/);
+  assert.match(status.featureParity.reason, /待真实认证/);
 });
 
 test('Linux env clientVersion 可上报，但 WHALE_LINUX_BRIDGE_READY 不能绕过认证', (t) => {
@@ -165,6 +193,9 @@ test('Linux 完整 parity 加真实认证才 supported，测试桥仍标记未�
   writeCert(root, { certified: true, wechatVersion: LINUX_WECHAT_VERSION });
   const status = wechatBridgeStatus(runtime(root), {}, 'linux');
   assert.equal(status.featureParity.complete, true);
+  assert.deepEqual(status.featureParity.backendOnly, []);
+  assert.deepEqual(status.featureParity.notImplemented, []);
+  assert.deepEqual(status.featureParity.certificationRequired, []);
   assert.equal(status.supported, true);
   assert.equal(status.clientVersion, LINUX_WECHAT_VERSION);
   assert.equal(status.certification.required, true);
