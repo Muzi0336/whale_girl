@@ -13,6 +13,9 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
 微信桥当前只有文本发送代码/测试准备。`text-send`、`mention-send` 和接收能力都需要
 真实微信客户端认证；当前没有 mention 发送实现，也未完成真机验收。
 
+当前真实客户端未暴露 AT-SPI 无障碍树，且只读进程内存访问被拒；真实收发尚未验证，
+认证和真机验收均未完成。
+
 ## 安装
 
 两种产物：
@@ -31,8 +34,8 @@ Linux 目标形态是 Rust 原生启动器 + Node 内核 + Python `bridge_linux`
 可用 `WHALE_CONFIG_HOME`、`WHALE_DATA_HOME` 覆盖。
 
 deb 的 systemd unit 不再固定写入这两个变量；内核默认仍按 `HOME`/XDG 解析路径。
-如果启动器提供 `WHALE_*` 覆盖，Rust launcher 的 `service.rs` 协调层必须把解析后的
-环境显式传给 user service。该 Rust service 集成仍等待 Maxwell 验证，当前不声称已测试通过。
+如果启动器提供 `WHALE_*` 覆盖，默认和覆盖场景下的 service 环境传递仍需集成验证；
+在验证完成前不宣称自启可用。
 
 ## 启停
 

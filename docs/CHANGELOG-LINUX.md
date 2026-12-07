@@ -19,11 +19,12 @@
 - Linux 微信桥状态拆分为真实认证 `supported` 与测试桥 `runnable`；移除 `WHALE_LINUX_BRIDGE_READY` 绕过认证的行为。
 - 认证状态新增 required/verified/status/reason 信息；缺少真实认证或功能清单不完整时保持 `supported=false`。
 - `text-send` 与 `mention-send` 改为 `certification-required`；二者只有代码/测试准备，不声称真实微信客户端已通过，当前也没有 mention 发送实现。
-- systemd unit 不再固定 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME`；启动器存在覆盖时必须由 Rust `service.rs` 把解析后的环境传给 service，该集成仍需 Maxwell 验证。
+- systemd unit 不再固定 `WHALE_CONFIG_HOME`/`WHALE_DATA_HOME`；默认和覆盖场景下的 service 环境传递仍需集成验证，未完成前不宣称自启可用。
 
 ### 其他
 
-- 本版本只完成 Linux 打包准备和 fail-closed 状态修复，Rust UI 尚未完成，未最终打包，不声明客户端、真机或安装包已验证通过。
+- 本版本只完成 Linux 原生启动器和打包准备，核心功能尚未完成，未最终打包，不宣称客户端、真机或安装包已验证通过。
+- 当前真实客户端未暴露 AT-SPI 无障碍树，且只读进程内存访问被拒；真实收发尚未验证，认证仍未生成。
 
 ## 0.1.0
 
