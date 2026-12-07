@@ -16,6 +16,7 @@ from bridge_linux.db import (
     WAL_HEADER_SZ,
     _quick_check,
     db_page_map,
+    find_accounts,
     merge_wal,
     read_messages,
     refresh_database,
@@ -126,6 +127,23 @@ def build_wal(pages, key, salt):
 
 
 class BridgeLinuxDbTests(unittest.TestCase):
+    def test_find_accounts_supports_all_four_layouts(self):
+        work = artifact_dir("account-layouts")
+
+        standard = work / "standard"
+        (standard / "wxid_standard_abcd" / "db_storage").mkdir(parents=True)
+        nested = work / "nested"
+        (nested / "xwechat_files" / "wxid_nested_efgh" / "db_storage").mkdir(parents=True)
+        account_dir = work / "wxid_direct_ijkl"
+        (account_dir / "db_storage").mkdir(parents=True)
+        storage_dir = work / "wxid_storage_mnop" / "db_storage"
+        storage_dir.mkdir(parents=True)
+
+        self.assertEqual([a.account for a in find_accounts(standard)], ["wxid_standard_abcd"])
+        self.assertEqual([a.account for a in find_accounts(nested)], ["wxid_nested_efgh"])
+        self.assertEqual([a.account for a in find_accounts(account_dir)], ["wxid_direct_ijkl"])
+        self.assertEqual([a.account for a in find_accounts(storage_dir)], ["wxid_storage_mnop"])
+
     def test_encrypted_wal_commit_overflow_and_uncommitted_tail(self):
         work = artifact_dir("wal")
         key = bytes(range(32))

@@ -84,6 +84,31 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
             "type": "文本", "sender_username": "gh_system",
         }, "self"))
 
+    def test_mixed_old_history_never_rolls_back_db_cursor(self):
+        entry = {"order": [10, 100, 10], "shard": "message_1.db"}
+        stale_self = {
+            "type": "文本", "sender_username": "self",
+            "sort_seq": 9, "create_time": 90, "local_id": 9, "shard": "message_0.db",
+        }
+        self.assertEqual(daemon.database_message_decision(entry, stale_self, "self"), "stale")
+        self.assertEqual(entry["order"], [10, 100, 10], "旧消息不得倒退游标")
+
+        new_system = {
+            "type": "图片", "sender_username": "peer",
+            "sort_seq": 11, "create_time": 110, "local_id": 11, "shard": "message_1.db",
+        }
+        self.assertEqual(daemon.database_message_decision(entry, new_system, "self"), "skip")
+        state = {"db": {daemon._safe_label("peer"): entry}}
+        daemon._commit_db_entry(state, "peer", new_system)
+        entry = daemon._db_entry(state, "peer")
+        self.assertEqual(entry["order"], [11, 110, 11])
+
+        old_actionable = {
+            "type": "文本", "sender_username": "peer",
+            "sort_seq": 10, "create_time": 100, "local_id": 10, "shard": "message_1.db",
+        }
+        self.assertEqual(daemon.database_message_decision(entry, old_actionable, "self"), "stale")
+
     def test_pending_reply_is_not_consumed_while_send_is_disabled(self):
         self.assertEqual(daemon.pending_reply_decision(("target", {"reply": "x"}), False), "defer")
         self.assertEqual(daemon.pending_reply_decision(None, False), "commit")
@@ -130,12 +155,40 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
         self.assertEqual(headers["x-whale-bridge"], "1")
         self.assertTrue(json.loads(opener.request.data.decode("utf-8"))["local"])
 
+    def test_kernel_http_failures_keep_status_and_safe_path(self):
+        code, api_path = daemon.failure_diagnostic(
+            daemon.KernelHttpError(403, "/api/bridge/heartbeat")
+        )
+        self.assertEqual(code, "http_403")
+        self.assertEqual(api_path, "/api/bridge/heartbeat")
+
+    def test_non_http_failures_keep_stable_error_code_without_message(self):
+        class BridgeFailure(RuntimeError):
+            code = "outbox_invalid"
+
+        code, api_path = daemon.failure_diagnostic(BridgeFailure("secret text"))
+        self.assertEqual(code, "outbox_invalid")
+        self.assertEqual(api_path, "")
+        self.assertNotIn("secret", code)
+
     def test_state_file_is_private_and_atomic(self):
         work = ARTIFACTS / f"state-{time.time_ns()}"
         work.mkdir(parents=True)
         path = work / "state.json"
         daemon.write_state({"version": 2, "db": {}, "atspi": {}}, path)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_state_replace_does_not_follow_existing_symlink(self):
+        work = ARTIFACTS / f"state-symlink-{time.time_ns()}"
+        work.mkdir(parents=True)
+        victim = work / "victim.json"
+        victim.write_text("untouched", "utf-8")
+        target = work / "state.json"
+        target.symlink_to(victim)
+        daemon.write_state({"version": 2, "db": {}, "atspi": {}}, target)
+        self.assertEqual(victim.read_text("utf-8"), "untouched")
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
 
     def test_outbox_round_trip_is_private_and_keeps_pending_reply(self):
         work = ARTIFACTS / f"outbox-{time.time_ns()}"
@@ -198,6 +251,16 @@ class BridgeLinuxDaemonTests(unittest.TestCase):
         config = {"wechat": {"account": "wxid_a_1234"}}
         with mock.patch.object(daemon, "_active_accounts", return_value=[accounts[1]]):
             self.assertIsNone(daemon.select_account_for_process(accounts, config, 123))
+
+    def test_configured_db_dir_is_used_verbatim(self):
+        work = ARTIFACTS / f"db-root-{time.time_ns()}"
+        work.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WHALE_WECHAT_DB_DIR", None)
+            self.assertEqual(
+                daemon.configured_db_root({"wechat": {"dbDir": str(work)}}),
+                work,
+            )
 
     def test_unconfigured_multi_account_without_process_proof_is_refused(self):
         from bridge_linux.db import Account

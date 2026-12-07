@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import signal
 import time
 import urllib.error
@@ -35,6 +36,15 @@ class KernelHttpError(RuntimeError):
         super().__init__(f"内核接口 HTTP {status}")
         self.status = status
         self.path = path
+
+
+def failure_diagnostic(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, KernelHttpError):
+        return f"http_{int(exc.status)}", str(exc.path)
+    code = str(getattr(exc, "code", "") or type(exc).__name__)
+    if isinstance(exc, OSError) and exc.errno:
+        code = f"{code}:errno_{int(exc.errno)}"
+    return code, ""
 
 
 def _stop(*_args):
@@ -68,16 +78,28 @@ def load_state(path: Path | None = None) -> dict:
 def _write_private_json(target: Path, payload: dict) -> None:
     target = Path(target)
     secure_dir(target.parent)
-    temporary = target.with_name(target.name + f".{os.getpid()}.tmp")
     serialized = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = None
+    temporary = None
+    for _attempt in range(5):
+        candidate = target.with_name(
+            f".{target.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+        )
+        try:
+            descriptor = os.open(candidate, flags, 0o600)
+            temporary = candidate
+            break
+        except FileExistsError:
+            continue
+    if descriptor is None or temporary is None:
+        raise OSError("无法创建唯一临时文件")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
             output.write(serialized)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, target)
-        target.chmod(0o600)
     finally:
         try:
             temporary.unlink()
@@ -251,6 +273,25 @@ def _select_account(accounts: list[Account], config: dict) -> Account | None:
     return prefix[0] if len(prefix) == 1 else None
 
 
+def configured_db_root(config: dict) -> Path:
+    configured = str(os.environ.get("WHALE_WECHAT_DB_DIR") or "").strip()
+    if not configured:
+        configured = str(((config.get("wechat") or {}).get("dbDir")) or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    home = Path.home()
+    candidates = [
+        home / "文档" / "xwechat_files",
+        home / "Documents" / "xwechat_files",
+        home / ".local" / "share" / "wechat" / "xwechat_files",
+        home / "xwechat_files",
+    ]
+    for candidate in candidates:
+        if find_accounts(candidate):
+            return candidate
+    return candidates[0]
+
+
 def _active_accounts(pid: int, accounts: list[Account]) -> list[Account]:
     observed = set()
     for source in (Path(f"/proc/{pid}/fd"), Path(f"/proc/{pid}/maps")):
@@ -401,6 +442,14 @@ def database_message_actionable(message: dict, own_username: str) -> bool:
     )
 
 
+def database_message_decision(entry: dict | None, message: dict, own_username: str) -> str:
+    if not _db_has_newer(entry, message):
+        return "stale"
+    if not database_message_actionable(message, own_username):
+        return "skip"
+    return "process"
+
+
 def pending_reply_decision(pending, sender_enabled: bool) -> str:
     if pending is None:
         return "commit"
@@ -476,7 +525,7 @@ def run() -> int:
         raise RuntimeError("检测到多个微信主进程，拒绝猜测账号")
     pid = pids[0]
     config = _load_json(config_file(), {})
-    accounts = find_accounts(Path.home() / "文档" / "xwechat_files")
+    accounts = find_accounts(configured_db_root(config))
     account = select_account_for_process(accounts, config, pid)
     if account is None:
         raise RuntimeError("没有可用的 Linux 微信账号目录，或配置账号无法唯一匹配")
@@ -521,7 +570,9 @@ def run() -> int:
                 ),
             )
         except Exception as exc:
-            print(f"[bridge] heartbeat failed type={type(exc).__name__}", flush=True)
+            code, api_path = failure_diagnostic(exc)
+            suffix = f" path={api_path}" if api_path else ""
+            print(f"[bridge] heartbeat failed code={code}{suffix}", flush=True)
 
         changed = False
         atspi_owns_filehelper = (
@@ -572,14 +623,17 @@ def run() -> int:
                             changed = True
                         continue
                     for message in messages:
-                        if not database_message_actionable(
-                            message, account.account.rsplit("_", 1)[0]
-                        ):
+                        message_decision = database_message_decision(
+                            entry,
+                            message,
+                            account.account.rsplit("_", 1)[0],
+                        )
+                        if message_decision == "stale":
+                            continue
+                        if message_decision == "skip":
                             _commit_db_entry(state, username, message)
                             entry = _db_entry(state, username)
                             changed = True
-                            continue
-                        if not _db_has_newer(entry, message):
                             continue
                         msg_id = str(message.get("msg_id") or "")
                         if not msg_id:
@@ -655,7 +709,9 @@ def run() -> int:
                         outbox_cleanup.append(key)
                         changed = True
             except Exception as exc:
-                print(f"[bridge] database poll failed type={type(exc).__name__}", flush=True)
+                code, api_path = failure_diagnostic(exc)
+                suffix = f" path={api_path}" if api_path else ""
+                print(f"[bridge] database poll failed code={code}{suffix}", flush=True)
 
         if changed:
             try:
@@ -666,6 +722,7 @@ def run() -> int:
                     write_outbox(outbox, outbox_path)
                     outbox_cleanup.clear()
             except OSError as exc:
-                print(f"[bridge] state/outbox write failed type={type(exc).__name__}", flush=True)
+                code, _api_path = failure_diagnostic(exc)
+                print(f"[bridge] state/outbox write failed code={code}", flush=True)
         time.sleep(2)
     return 0

@@ -30,6 +30,7 @@ MAX_MEMORY_SCAN_BYTES = 1024 * 1024 * 1024
 CIPHER_MARKER = b"com.Tencent.WCDB.Config.Cipher"
 WAL_HEADER_SZ = 32
 WAL_FRAME_SZ = 24 + PAGE_SZ
+DB_ROOT_NAMES = ("xwechat_files", "WeChat Files", "xwechat_files_data")
 
 
 def _pbkdf2(passwd: bytes, salt: bytes, iterations: int) -> bytes:
@@ -74,13 +75,34 @@ class Account:
 
 
 def find_accounts(users_root: Path) -> list[Account]:
-    out: list[Account] = []
-    if not users_root.is_dir():
-        return out
-    for item in users_root.iterdir():
-        if (item / "db_storage").is_dir():
-            out.append(Account(users_root, item.name))
-    return sorted(out, key=lambda value: value.account)
+    users_root = Path(users_root)
+    out: dict[str, Account] = {}
+
+    def push(db_root: Path, account: str, storage: Path) -> None:
+        if not account or account in out or not storage.is_dir():
+            return
+        out[account] = Account(db_root, account)
+
+    if users_root.name == "db_storage" and users_root.is_dir():
+        push(users_root.parent.parent, users_root.parent.name, users_root)
+        return [out[name] for name in sorted(out)]
+
+    bases = [users_root, *(users_root / name for name in DB_ROOT_NAMES)]
+    for base in bases:
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for item in entries:
+            try:
+                if item.is_dir() and (item / "db_storage").is_dir():
+                    push(base, item.name, item / "db_storage")
+            except OSError:
+                continue
+    direct = users_root / "db_storage"
+    if direct.is_dir():
+        push(users_root.parent, users_root.name, direct)
+    return [out[name] for name in sorted(out)]
 
 
 def probable_key(value: bytes) -> bool:
