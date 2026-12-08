@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const root = path.resolve(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 const forbiddenUserPath = ['', 'home', 'admin1'].join('/');
 
 test('Windows 与 Linux 使用平台前缀 tag', () => {
@@ -47,7 +47,7 @@ test('Linux 构建脚本覆盖 deb、AppImage 和当前产物校验值', () => {
   assert.match(script, /installer\/linux\/tools/);
 });
 
-test('debug linuxdeploy executable helper 行为验证真实 AppDir 路径', (t) => {
+test('debug linuxdeploy executable helper 行为验证真实 AppDir 路径', { skip: process.platform !== 'linux' }, (t) => {
   fs.mkdirSync(path.join(root, 'artifacts/linux'), { recursive: true });
   const fixture = fs.mkdtempSync(path.join(root, 'artifacts/linux/test-debug-'));
   t.after(() => fs.rmSync(fixture, { recursive: true, force: true }));
@@ -126,8 +126,10 @@ test('Linux staging 固定在唯一 build-* 目录且不删除工作区', () => 
   assert.doesNotMatch(script, /export\s+HOME=/);
   assert.doesNotMatch(script, /\brm\s+-rf\b/);
   assert.doesNotMatch(script, /safe_remove_build_dir|cleanup\(\)/);
-  const mode = fs.statSync(path.join(root, 'linux/scripts/build-package.sh')).mode & 0o777;
-  assert.equal(mode, 0o755);
+  if (process.platform === 'linux') {
+    const mode = fs.statSync(path.join(root, 'linux/scripts/build-package.sh')).mode & 0o777;
+    assert.equal(mode, 0o755);
+  }
 });
 
 test('本地发布默认 download，支持 --out 且不覆盖其他安装包', () => {

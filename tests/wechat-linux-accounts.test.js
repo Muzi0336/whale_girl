@@ -107,7 +107,9 @@ test('Linux 刷新只读扫描并写 accounts.json，不启动 Windows Python �
   assert.equal(saved.dbDir, path.join(home, '文档', 'xwechat_files'));
   assert.equal(saved.accounts[0].account, 'wxid_test_refresh_abcd');
   assert.equal(saved.accounts[0].nick, '既有昵称');
-  assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600);
+  if (process.platform === 'linux') {
+    assert.equal(fs.statSync(cacheFile).mode & 0o777, 0o600);
+  }
 });
 
 test('Linux 缓存写入失败返回明确错误码', async () => {

@@ -3,6 +3,7 @@ import hmac
 import os
 import sqlite3
 import struct
+import sys
 import time
 import unittest
 from unittest import mock
@@ -131,6 +132,7 @@ def build_wal(pages, key, salt):
     return bytes(output)
 
 
+@unittest.skipUnless(sys.platform == "linux", "requires Linux process and anonymous file APIs")
 class BridgeLinuxDbTests(unittest.TestCase):
     def test_bridge_does_not_load_custom_tokenizer_indexes(self):
         from bridge_linux.db import bridge_snapshot_keys, message_database_paths

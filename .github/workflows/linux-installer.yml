@@ -56,9 +56,29 @@ jobs:
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
+  unit:
+    name: Linux 单元测试
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 安装 Linux 测试依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-cryptography
+      - name: Node 单元测试
+        run: |
+          node --test tests/platform-version.test.js tests/platform-paths.test.js tests/platform-status.test.js \
+            tests/linux-packaging.test.js tests/linux-windows-settings.test.js tests/wechat-linux-accounts.test.js
+      - name: Python 单元测试
+        run: /usr/bin/python3 -B -m unittest discover -s tests -p 'test_*linux*.py' -v
+
   package:
     name: 构建 Linux 安装包
-    needs: version-gate
+    needs: [version-gate, unit]
     if: needs.version-gate.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -89,11 +109,6 @@ jobs:
             node scripts/platform-version.js linux
           fi | tee /tmp/whale-linux-version.json
           node -e 'const v=require("/tmp/whale-linux-version.json");console.log(`version=${v.version}`)' >> "$GITHUB_OUTPUT"
-
-      - name: 单元测试
-        run: |
-          node --test tests/platform-version.test.js tests/platform-paths.test.js tests/platform-status.test.js
-          /usr/bin/python3 -B -m unittest tests.test_bridge_linux -v
 
       - name: GTK 自检
         run: PYTHONPATH=linux /usr/bin/python3 -B -m whale_gtk --self-check

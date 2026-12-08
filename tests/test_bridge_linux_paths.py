@@ -1,4 +1,5 @@
 import os
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS = ROOT / "artifacts" / "bridge-linux-tests"
 
 
+@unittest.skipUnless(sys.platform == "linux", "requires Linux file permissions")
 class BridgeLinuxPathTests(unittest.TestCase):
     def test_port_file_is_read_from_xdg_data_home(self):
         work = ARTIFACTS / f"port-{time.time_ns()}"

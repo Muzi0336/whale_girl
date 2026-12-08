@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -39,6 +40,7 @@ class FakeOpener:
         return self.response
 
 
+@unittest.skipUnless(sys.platform == "linux", "requires Linux file permissions")
 class BridgeLinuxDaemonTests(unittest.TestCase):
     def test_accessibility_diagnostics_do_not_claim_inbound_listener(self):
         with mock.patch.object(daemon, '_post', return_value={'ok': True}) as post:

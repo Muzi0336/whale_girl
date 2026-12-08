@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,7 @@ class LinuxGtkTests(unittest.TestCase):
             env = core_environment(paths, {})
             self.assertEqual(env["WHALE_PACKAGE_VERSION"], "1.2.3")
 
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux installation paths")
     def test_installed_deb_uses_systemd_by_default(self):
         paths = Paths(Path("/opt/whale-girl"), Path("/tmp/cfg"), Path("/tmp/data"))
         with mock.patch("linux.whale_gtk.service.shutil.which", return_value="/usr/bin/systemctl"), \
