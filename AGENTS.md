@@ -107,29 +107,7 @@ Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
   官网域名已更新
   ```
 
-## 8. 第三方 / 环境目录只读
+## 8. WeChatauto 源码保护
 
-以下目录是**上游源码、生成产物或运行环境**，默认只读，禁止为了修 bug 直接改里面的文件：
-
-- `vendor/`（`vendor/wechatauto` 等固定上游源码）
-- `runtime/`（随包 Node / Python / ffmpeg / .NET 运行时）
-- `node_modules/`、`wheelhouse/`、`data/` 里的第三方缓存
-- 任何 `dist-info/`、`site-packages/`、`.venv/`、`venv/`、`__pycache__/` 里的内容
-
-需要兼容/修复时：
-
-1. 优先写外部兼容层，例如 `bridge/moment_compat.py`、`bridge/wechatauto_*`、`scripts/prepare-*.py`，在加载或构建时注入；
-2. 不修改 `vendor/wechatauto` 的源码；升级上游只做“替换目录 + 重算 `vendor/MANIFEST.sha256` + 更新版本断言/测试”，不手改文件；
-3. `runtime/` 不手改；需要补丁时改 `scripts/build-runtime.ps1` 或 `scripts/prepare-*.py`，重新生成运行时；
-4. 如果确实必须修改第三方源码，先在任务书/PR 说明原因，并把改动移出 vendor；否则 `tests/vendor-wechatauto.test.js`、构建期的 MANIFEST 校验或 CI 会失败。
-
-## 9. 删除与破坏性命令
-
-2026-11-25 夜里出过一次事故：清理临时目录时用 `cmd /c rd /s /q "<变量路径>"`，路径被错误展开成工作区根，非 Git 跟踪的内容（含未提交改动）全部丢失。此后按下面的规则来：
-
-- 优先用**单个、字面量、绝对路径**的 `Remove-Item -LiteralPath`，不要用通配符；删除前先 `Resolve-Path` 打印目标，再确认它不等于仓库根、不在仓库根的父级。
-- **禁止**把变量拼进 `cmd /c rd /s /q`、`del /s`、`rm -rf` 这类命令；也不要为了绕过权限失败而升级为更激进的删除方式。
-- 删除 Git 跟踪文件前先 `git status` / `git ls-files` 确认；未提交改动不在 Git 里，删了就是永久丢失。
-- 清理临时目录属于低优先级；拿不准就保留，并在交付说明里列出来让维护者处理。
-- 批量清理交给单独任务，写明「删什么、不删什么」，执行者只做清点与报告，由主代理决定是否落刀。
-
+禁止直接修改 `vendor/wechatauto/` 中的上游源码。兼容修复放在 `bridge/` 或构建脚本中。
+允许按上游原样整包升级，并同步更新 `vendor/MANIFEST.sha256` 和版本断言 / 测试。

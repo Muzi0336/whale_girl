@@ -73,6 +73,7 @@
     "turnTimeoutMs": 120000
   },
   "group": {
+    "freeChatGroups": [],
     "_说明": "群聊行为：requireAt=只有 @ 她/叫她名字才回；freeChat=允许她偶尔主动接话（概率 freeChatChance）；cooldownSec 两次回复最少隔几秒；silentMinutes 冷场多久算这个话题结束；engagedMinutes 接话后保持参与多少分钟",
     "requireAt": true,
     "freeChat": false,
@@ -95,8 +96,19 @@
     "spell": "",
     "minutes": 30
   },
+  "groupIdle": {
+    "_说明": "群聊冷场开话题，独立于定时关心。仅选中群，空名单不发送；每次冷场只开口一次，等群友发言后重新计时。",
+    "enabled": false,
+    "groups": [],
+    "silenceMinutes": 60,
+    "cooldownMinutes": 120,
+    "maxPerDay": 2,
+    "windows": [
+      "09:00-23:00"
+    ]
+  },
   "care": {
-    "_说明": "主动找话题（她没事时自己来一句「在干啥」）。默认只找主人，不进群、不找别人： enabled=总开关；onlyMaster=只找主人；allowGroups=允许群聊；allowOthers=允许主动私聊别人。windows 是允许搭话的时间段，按 env.timezone 算，支持 09:00~12:00 / 09:00到12:00 / 跨零点 / 结束点 24:00，保存时统一写成 09:00-12:00。",
+    "_说明": "主动找话题（她没事时自己来一句「在干啥」）。默认只找主人，不进群、不找别人： enabled=定时关心开关（不影响 groupIdle）；onlyMaster=只找主人；allowGroups=允许群聊；allowOthers=允许主动私聊别人。windows 是允许搭话的时间段，按 env.timezone 算，支持 09:00~12:00 / 09:00到12:00 / 跨零点 / 结束点 24:00，保存时统一写成 09:00-12:00。",
     "enabled": true,
     "windows": [
       "09:00-12:00",

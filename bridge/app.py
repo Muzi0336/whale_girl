@@ -275,6 +275,9 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
                 G.log('消息批次入队失败：', repr(exc))
             if not queued:
                 self.batches.release(chat)
+                if getattr(self, "inbox", None):
+                    for pending in self.batches.take(chat):
+                        self.inbox.release(pending.get("_inbox_ids", []))
                 G.log_throttled(
                     'settle-queue-closed:%s' % chat,
                     '消息批次没能排上队（调度已关闭）：会话=%s' % G.safe_id(chat),
@@ -290,9 +293,17 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
               % (G.PIPELINE_WORKERS, G.MESSAGE_SETTLE_MS, G.GROUP_MAX_BATCH_WAIT_MS))
         G.threading.Thread(target=self.sticker_test_loop, daemon=True).start()
         G.threading.Thread(target=self.voice_test_loop, daemon=True, name='voice-send-test').start()
-        self.listener = Listener(self.db, interval=0.4)
+        from inbox import Inbox, durable_listener
+        from listener_db import ListenerDB
+        self.inbox = Inbox(G.os.path.join(G.ROOT, 'data', 'inbox'), self.db.wxid)
+        self.listener_db = ListenerDB(self.db)
+        self.listener = durable_listener(Listener, log=G.log_warn)(self.listener_db, interval=0.4)
+        uncertain = self.inbox.snapshot().get('uncertain', 0)
+        if uncertain:
+            G.log_warn('有 %d 条历史消息处理结果待确认，已隔离，不会自动重复发送' % uncertain)
         self.listener.add_all(self.on_message)
         self.listener.start()
+        G.threading.Thread(target=self.inbox_watch, daemon=True, name="inbox-recovery").start()
         self.BATTERY_SENT = {'done': False}
         self._UIA_READY = {'ts': 0.0, 'ok': None, 'msg': '', 'res': None}
         G.threading.Thread(target=self.config_watch, daemon=True).start()
@@ -300,9 +311,11 @@ class BridgeRuntime(AccountMixin, WindowMixin, SenderMixin, StickerMixin, VoiceM
         G.threading.Thread(target=self.send_watchdog, daemon=True).start()
         G.threading.Thread(target=self.battery_watch, daemon=True).start()
         G.threading.Thread(target=self.care_watch, daemon=True).start()
+        from group_idle import watch as watch_group_idle
+        G.threading.Thread(target=watch_group_idle, args=(self, G), daemon=True, name="group-idle").start()
         G.threading.Thread(target=self.bridge_heartbeat, daemon=True).start()
         G.threading.Thread(target=self.listener_watch, daemon=True).start()
-        G.threading.Thread(target=self.contacts_sync_once, daemon=True).start()
+        G.threading.Thread(target=self.contacts_watch, daemon=True).start()
         G.REMINDER_RUNNER = self.start_reminder_watch()
         moments_reader = None
         try:

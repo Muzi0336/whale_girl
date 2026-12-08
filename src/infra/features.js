@@ -25,6 +25,11 @@ const REGISTRY = [
     effect: 'runtime',
   },
   {
+    key: 'groupIdle', path: 'groupIdle.enabled', label: '群聊冷场开话题',
+    desc: '仅在选中的群安静一段时间后开口，一次冷场只发一次；设置在提醒与主动搭话页。',
+    default: false, controllable: false, effect: 'runtime',
+  },
+  {
     key: 'plugins', path: 'features.plugins',
     label: '统一协议插件（1–4 级）',
     desc: '默认关闭。1–3 级在受限 Wasm 环境运行；3 级回复扩展需要聊天授权。4 级 Node 插件必须确认完整系统权限，不是沙箱。关闭会停止受管理的 Worker 并取消未执行调用。',
@@ -147,8 +152,8 @@ const REGISTRY = [
   {
     key: 'proactiveCare',
     path: 'care.enabled',
-    label: '主动找话题（群聊里绝不主动）',
-    desc: '没聊的时候她自己来一句「在干啥」。默认开但只私聊，不会进群；群里突然说早安很容易社死。',
+    label: '定时关心消息',
+    desc: '按时间间隔发送关心消息，默认只找主人。群聊冷场开话题使用独立开关与群名单。',
     default: true,
     controllable: true,
     effect: 'runtime',

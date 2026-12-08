@@ -306,7 +306,12 @@ const DEFAULT_CONFIG = {
     maxPerDay: 6,
     quietAfterMinutes: 20,
   },
+  groupIdle: {
+    enabled: false, groups: [], silenceMinutes: 60, cooldownMinutes: 120,
+    maxPerDay: 2, windows: ['09:00-23:00'],
+  },
   group: {
+    freeChatGroups: [], // 空列表保留旧行为：所有允许发言的群均可按概率插话
     mutedGroups: [],
     requireAt: true,
     freeChat: false,

@@ -177,6 +177,12 @@ class Gateway {
         && info.wechat_pid > 0 && info.wechat_pid <= 0x7fffffff ? info.wechat_pid : null,
       bridgeElevated: typeof info.bridge_elevated === 'boolean' ? info.bridge_elevated : null,
       window: String(info.window || this.bridge.window || ''),
+      listenerMetrics: Object.fromEntries(['sessionQueries', 'messageQueries', 'idleSkips', 'querySeconds']
+        .filter(key => Number.isFinite(info.listener_metrics?.[key]) && info.listener_metrics[key] >= 0)
+        .map(key => [key, info.listener_metrics[key]])),
+      inboxMetrics: Object.fromEntries(['pending', 'processing', 'sending', 'done', 'expired', 'uncertain']
+        .filter(key => Number.isSafeInteger(info.inbox_metrics?.[key]) && info.inbox_metrics[key] >= 0)
+        .map(key => [key, info.inbox_metrics[key]])),
     };
     return { ok: true, online: true, serverTime: now };
   }
@@ -452,6 +458,8 @@ class Gateway {
         wechatPid: online ? this.bridge.wechatPid : null,
         bridgeElevated: online ? this.bridge.bridgeElevated : null,
         window: online ? this.bridge.window : '',
+        listenerMetrics: online ? (this.bridge.listenerMetrics || {}) : {},
+        inboxMetrics: online ? (this.bridge.inboxMetrics || {}) : {},
       },
       ...this.stats,
     };

@@ -247,7 +247,19 @@ foreach ($f in $actual) {
 Info "MANIFEST 校验通过（$($actual.Count) 个文件）"
 
 $destPkg = Join-Path $sitePackages 'wechatauto'
-$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.2.dist-info'
+$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.3.dist-info'
+# 旧元数据会让 importlib.metadata 仍读出旧版；移出运行环境并留可恢复备份。
+$oldDistInfos = @(Get-ChildItem -LiteralPath $sitePackages -Directory -Filter 'wechatauto_replica-*.dist-info')
+if ($oldDistInfos.Count -gt 0) {
+  $distInfoBackup = Join-Path ([IO.Path]::GetTempPath()) ('whale-wechatauto-dist-info-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $distInfoBackup | Out-Null
+  foreach ($oldDistInfo in $oldDistInfos) {
+    $oldDistInfoPath = (Resolve-Path -LiteralPath $oldDistInfo.FullName).Path
+    if ((Split-Path -Parent $oldDistInfoPath) -ne [IO.Path]::GetFullPath($sitePackages)) { Fail '旧版 wechatauto 元数据不在 site-packages 内，拒绝移动' }
+    Info "备份旧版元数据：$oldDistInfoPath -> $distInfoBackup"
+    Move-Item -LiteralPath $oldDistInfoPath -Destination (Join-Path $distInfoBackup $oldDistInfo.Name)
+  }
+}
 if (Test-Path $destPkg) { Remove-Item $destPkg -Recurse -Force }
 if (Test-Path $destDistInfo) { Remove-Item $destDistInfo -Recurse -Force }
 Copy-Item $vendorPkg $destPkg -Recurse -Force
@@ -266,7 +278,7 @@ if (-not $vendorVer) {
   if ($metaLine) { $vendorVer = $metaLine.Matches[0].Groups[1].Value.Trim() }
 }
 if (-not $vendorVer) { Fail '拿不到 vendored wechatauto 的版本（__version__ 与 METADATA 都没有），拒绝继续构建' }
-if ($vendorVer -ne '1.3.0.2') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.2 校验；升级时请同步改这里与 bridge/requirements.txt" -f $vendorVer) }
+if ($vendorVer -ne '1.3.0.3') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.3 校验；升级时请同步改这里与版本测试" -f $vendorVer) }
 Info "wechatauto $vendorVer（来自 vendor/，未走 PyPI）"
 
 # ---------------------------------------------------------------- 5. pywin32 postinstall

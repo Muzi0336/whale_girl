@@ -95,6 +95,13 @@ const FIELDS = {
 
   // ---- 管理员 / 主动搭话 ----
   'admin.minutes': { type: 'int', min: 1, max: 1440 },
+  'groupIdle.enabled': { type: 'bool' },
+  'groupIdle.groups': { type: 'groupIds' },
+  'group.freeChatGroups': { type: 'groupIds' },
+  'groupIdle.silenceMinutes': { type: 'int', min: 5, max: 1440 },
+  'groupIdle.cooldownMinutes': { type: 'int', min: 5, max: 1440 },
+  'groupIdle.maxPerDay': { type: 'int', min: 1, max: 20 },
+  'groupIdle.windows': { type: 'windows' },
   'care.enabled': { type: 'bool' },
   'care.onlyMaster': { type: 'bool' },
   'care.allowGroups': { type: 'bool' },
@@ -219,6 +226,11 @@ function shownValue(value, spec) {
 
 /** 校验单个值；返回错误文字，或 null 表示通过。 */
 function checkValue(value, spec) {
+  if (spec.type === 'groupIds') {
+    return Array.isArray(value) && value.length <= 20 && new Set(value).size === value.length
+      && value.every(id => typeof id === 'string' && /^[^\s]{1,110}@chatroom$/.test(id))
+      ? null : '请选择最多 20 个不重复的群聊';
+  }
   if (spec.type === 'pluginIds') {
     return Array.isArray(value) && value.length <= 32 && new Set(value).size === value.length
       && value.every(id => typeof id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(id))
