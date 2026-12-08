@@ -131,29 +131,47 @@ class BridgeController:
         log = (self.paths.data_home / "linux-bridge.log").open("ab")
         env = core_environment(self.paths)
         env["PYTHONPATH"] = f"{self.paths.app_root}:{self.paths.app_root / 'linux'}"
-        self.process = subprocess.Popen(
-            [str(python), "-B", "-m", "bridge_linux", "--daemon"],
-            cwd=self.paths.app_root,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-        time.sleep(0.8)
-        if self.process.poll() is not None:
-            raise RuntimeError("微信桥启动失败，请查看 linux-bridge.log")
+        try:
+            self.process = subprocess.Popen(
+                [str(python), "-B", "-m", "bridge_linux", "--daemon", "--manage-wechat"],
+                cwd=self.paths.app_root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        finally:
+            log.close()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise RuntimeError("微信桥启动失败，请查看 linux-bridge.log")
+            time.sleep(0.1)
         return "微信桥已启动"
 
     def stop(self) -> str:
         if not self.running():
+            self.process = None
             return "微信桥未运行"
         try:
             self.process.send_signal(signal.SIGTERM)
             self.process.wait(timeout=8)
-        except Exception:
+        except subprocess.TimeoutExpired:
             try:
                 os.killpg(self.process.pid, signal.SIGTERM)
-            except Exception:
+            except ProcessLookupError:
                 pass
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired as exc:
+                    raise RuntimeError("微信桥未能退出，请检查 linux-bridge.log") from exc
+        self.process = None
         return "微信桥已停止"

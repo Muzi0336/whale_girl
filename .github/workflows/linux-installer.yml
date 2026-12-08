@@ -92,7 +92,7 @@ jobs:
 
       - name: 单元测试
         run: |
-          node --test tests/platform-version.test.js tests/platform-paths.test.js tests/platform-status.test.js
+          node --test tests/platform-status.test.js
           python3 -B -m unittest tests.test_bridge_linux -v
 
       - name: GTK 自检

@@ -2,7 +2,9 @@
 
 The Linux bridge may use AT-SPI, read database files, and read ``/proc/<pid>/mem``
 for SQLCipher key discovery. It must never write process memory, attach a
-debugger, inject code, stop WeChat, or import the Windows UIA stack.
+debugger, inject code, stop a user-owned WeChat process, or import the Windows
+UIA stack. It may stop only the isolated process group created for its managed
+WeChat child.
 """
 
 from __future__ import annotations
@@ -30,7 +32,6 @@ FORBIDDEN_CALLS = {
     "process_vm_readv",
     "process_vm_writev",
     "kill",
-    "killpg",
     "pkill",
 }
 
@@ -64,6 +65,18 @@ def scan_source(root: str | Path) -> list[str]:
                     name = node.func.attr
                 if name in FORBIDDEN_CALLS:
                     violations.append(f"{rel}:{node.lineno}: forbidden call {name}")
+                elif name == "killpg":
+                    owned_group = (
+                        len(node.args) == 2
+                        and isinstance(node.args[0], ast.Attribute)
+                        and node.args[0].attr == "pid"
+                        and isinstance(node.args[0].value, ast.Name)
+                        and node.args[0].value.id == "process"
+                        and isinstance(node.args[1], ast.Attribute)
+                        and node.args[1].attr in {"SIGTERM", "SIGKILL"}
+                    )
+                    if not owned_group:
+                        violations.append(f"{rel}:{node.lineno}: killpg must target the managed process handle")
     return violations
 
 

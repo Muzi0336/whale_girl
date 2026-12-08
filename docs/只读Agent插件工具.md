@@ -64,11 +64,7 @@ Node provider 签名为 `exports.providers['agent.tool@1'] = async ({tool,args},
 
 ## 可运行样例
 
-[样例清单](../tests/fixtures/plugin-agent-tool/plugin.json)和[无依赖 Wasm 构建源](../tests/fixtures/plugin-agent-tool/build.js)对应上述静态查表工具。这个教学样例只有一个必填布尔值，因而匹配两条完整输入；一般插件应解析 JSON，根据 `input.tool` 分派并读取 `input.args`。本地验证可以直接跑以下测试；它用临时目录、假操作员配置及假宿主，经真实的统一运行时和 Wasm worker 执行，不启动鲸鲸、微信或模型，也不联网。
-
-```powershell
-node tests/plugin-agent-tools-fakehost.test.js
-```
+[样例清单](../tests/fixtures/plugin-agent-tool/plugin.json)和[无依赖 Wasm 构建源](../tests/fixtures/plugin-agent-tool/build.js)对应上述静态查表工具。这个教学样例只有一个必填布尔值，因而匹配两条完整输入；一般插件应解析 JSON，根据 `input.tool` 分派并读取 `input.args`。
 
 ## 市场同步
 

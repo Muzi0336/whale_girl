@@ -10,6 +10,11 @@ from bridge_linux.version_gate import ClientInfo, VersionGateError
 
 
 class BridgeLinuxCliTests(unittest.TestCase):
+    def test_daemon_can_enable_managed_wechat_lifecycle(self):
+        with mock.patch.object(cli, "run_daemon", return_value=0) as run_daemon:
+            self.assertEqual(cli.main(["--daemon", "--manage-wechat"]), 0)
+        run_daemon.assert_called_once_with(manage_wechat=True)
+
     def test_atspi_commands_cannot_bypass_version_gate(self):
         with mock.patch.object(
             cli,

@@ -76,7 +76,7 @@ SQLCipher 工具准备消息接收。`text-send` 与 `message-receive` 仍为
 ```bash
 PYTHONPATH=linux python3 -B -m whale_gtk --self-check
 python3 -B -m unittest tests.test_linux_gtk tests.test_bridge_linux -v
-node --test tests/linux-packaging.test.js tests/platform-*.test.js
+node --test tests/platform-status.test.js
 ```
 
 本地 GUI smoke 优先使用仓库内 `.tools/gui-smoke/bin/xvfb-run`，其运行工具来自

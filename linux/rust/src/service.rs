@@ -281,7 +281,7 @@ impl ServiceController {
             .try_base_url()
             .map_err(|error| ServiceError::new(format!("读取内核端口失败：{error}")))?;
         command
-            .args(["-B", "-m", "bridge_linux", "--daemon"])
+            .args(["-B", "-m", "bridge_linux", "--daemon", "--manage-wechat"])
             .current_dir(&self.paths.app_root)
             .env("WHALE_BOT_URL", bot_url)
             .env("PYTHONPATH", pythonpath)

@@ -1,17 +1,21 @@
-"""Long-running Linux WeChat bridge without restarting or injecting WeChat."""
+"""Long-running Linux WeChat bridge with read-only database and AT-SPI access."""
 
 from __future__ import annotations
 
 import hashlib
+import atexit
 import json
 import os
+import queue
 import secrets
 import signal
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .app_control import spawn_wechat
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
 from .db import (
     Account,
@@ -32,6 +36,9 @@ STOP = False
 STATE_VERSION = 2
 OUTBOX_VERSION = 1
 ATSPI_TEST_CHAT = "文件传输助手"
+DB_RETRY_SECONDS = 10
+DB_POLL_INTERVAL_SECONDS = 1
+DB_SCAN_PRIORITY = 19
 
 
 class KernelHttpError(RuntimeError):
@@ -53,6 +60,76 @@ def failure_diagnostic(exc: Exception) -> tuple[str, str]:
 def _stop(*_args):
     global STOP
     STOP = True
+
+
+def _database_scan_failure(exc: Exception) -> str:
+    message = str(exc)
+    if isinstance(exc, PermissionError) or "Permission" in message or "权限" in message:
+        return "memory_permission_denied"
+    return "database_key_unavailable"
+
+
+def _scan_database_snapshot(pid: int, account: Account) -> tuple[Path | None, str, int]:
+    started = time.monotonic()
+    try:
+        try:
+            os.nice(DB_SCAN_PRIORITY)
+        except OSError:
+            pass
+        keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
+        if not keys:
+            return None, "database_key_unavailable", int((time.monotonic() - started) * 1000)
+        if "session/session.db" not in keys or not message_database_paths(keys):
+            return None, "database_key_unavailable", int((time.monotonic() - started) * 1000)
+        workdir = decrypt_account(account, keys)
+        return workdir, "", int((time.monotonic() - started) * 1000)
+    except (RuntimeError, OSError) as exc:
+        return None, _database_scan_failure(exc), int((time.monotonic() - started) * 1000)
+    except Exception:
+        return None, "database_key_unavailable", int((time.monotonic() - started) * 1000)
+
+
+def _start_database_scan(pid: int, account: Account) -> queue.Queue:
+    result: queue.Queue = queue.Queue(maxsize=1)
+
+    def scan() -> None:
+        result.put(_scan_database_snapshot(pid, account))
+
+    threading.Thread(target=scan, name="wechat-db-key-scan", daemon=True).start()
+    return result
+
+
+def _stop_managed_wechat(process) -> None:
+    if process is None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        if process.poll() is None:
+            process.wait(timeout=8)
+    except Exception:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+            if process.poll() is None:
+                process.wait(timeout=3)
+        except Exception:
+            pass
+
+
+def _launch_managed_wechat(executable: str, *, timeout: float = 20.0):
+    if _wechat_pids():
+        raise RuntimeError(
+            "检测到已运行的微信。为确保数据库只读权限，请先退出微信，再从鲸鲸启动微信桥"
+        )
+    process = spawn_wechat(executable)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and not STOP:
+        if process.poll() is not None:
+            raise RuntimeError("微信启动后立即退出")
+        if process.pid in _wechat_pids():
+            return process
+        time.sleep(0.1)
+    _stop_managed_wechat(process)
+    raise RuntimeError("等待受控启动的微信进程超时")
 
 
 def _load_json(path: Path, fallback):
@@ -519,13 +596,18 @@ def _send_reply(sender: AtspiWechat, title: str, result: dict) -> str:
     return "sent"
 
 
-def run() -> int:
+def run(*, manage_wechat: bool = False) -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
     client = check_client_version()
     pids = _wechat_pids()
+    managed_process = None
+    if manage_wechat:
+        managed_process = _launch_managed_wechat(client.executable)
+        atexit.register(_stop_managed_wechat, managed_process)
+        pids = [managed_process.pid]
     if not pids:
-        raise RuntimeError("没有检测到已登录的 Linux 微信；桥接不会启动、退出或重启微信")
+        raise RuntimeError("没有检测到已登录的 Linux 微信；请从鲸鲸启动微信桥")
     if len(pids) > 1:
         raise RuntimeError("检测到多个微信主进程，拒绝猜测账号")
     pid = pids[0]
@@ -543,30 +625,45 @@ def run() -> int:
     outbox = load_outbox(outbox_path)
     atspi = AtspiWechat()
     sender_enabled = sending_enabled(config)
-    keys: dict[str, bytes] = {}
     workdir: Path | None = None
-    permission_code = ""
-    try:
-        keys = bridge_snapshot_keys(scan_process_memory(pid, account, marker_only=True))
-        if keys:
-            if 'session/session.db' not in keys or not message_database_paths(keys):
-                raise RuntimeError('database_required_keys_missing')
-            workdir = decrypt_account(account, keys)
-    except RuntimeError as exc:
-        permission_code = "memory_permission_denied" if "Permission" in str(exc) or "权限" in str(exc) else "database_key_unavailable"
+    permission_code = "database_key_unavailable"
+    next_key_scan = time.monotonic()
+    key_scan_result: queue.Queue | None = None
+    key_scan_started = 0.0
     print(
         f"[bridge] started pid={pid} account={_safe_label(account.account)} "
         f"db={'ready' if workdir else permission_code or 'unavailable'} send={'enabled' if sender_enabled else 'disabled'}",
         flush=True,
     )
     outbox_cleanup: list[str] = []
+    last_slow_log = 0.0
     while not STOP:
+        cycle_started = time.monotonic()
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
         try:
             sender_enabled = sending_enabled(load_config())
         except (OSError, ValueError, TypeError):
             sender_enabled = False
+        if key_scan_result is not None:
+            try:
+                workdir, permission_code, scan_elapsed_ms = key_scan_result.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                key_scan_result = None
+                if workdir:
+                    print(f"[bridge] database became ready scan_ms={scan_elapsed_ms}", flush=True)
+                else:
+                    print(
+                        f"[bridge] database key scan failed reason={permission_code} scan_ms={scan_elapsed_ms}",
+                        flush=True,
+                    )
+                next_key_scan = time.monotonic() + DB_RETRY_SECONDS
+                key_scan_started = 0.0
+        if workdir is None and key_scan_result is None and time.monotonic() >= next_key_scan:
+            key_scan_result = _start_database_scan(pid, account)
+            key_scan_started = time.monotonic()
         atspi_state = atspi.inspect(ATSPI_TEST_CHAT)
         atspi_ready = bool(atspi_state.get("ok") and atspi_state.get("sendReady"))
         state_code = permission_code or "database_key_unavailable"
@@ -738,5 +835,17 @@ def run() -> int:
             except OSError as exc:
                 code, _api_path = failure_diagnostic(exc)
                 print(f"[bridge] state/outbox write failed code={code}", flush=True)
-        time.sleep(2)
+        if key_scan_result is not None and time.monotonic() - key_scan_started >= DB_RETRY_SECONDS:
+            try:
+                next_key_scan = time.monotonic() + DB_RETRY_SECONDS
+                key_scan_result.get_nowait()
+                key_scan_result = None
+                print("[bridge] database key scan still running; retry deferred", flush=True)
+            except queue.Empty:
+                pass
+        elapsed = time.monotonic() - cycle_started
+        if elapsed >= DB_POLL_INTERVAL_SECONDS and time.monotonic() - last_slow_log >= 60:
+            print(f"[bridge] poll cycle slow elapsed_ms={int(elapsed * 1000)}", flush=True)
+            last_slow_log = time.monotonic()
+        time.sleep(max(0.0, DB_POLL_INTERVAL_SECONDS - elapsed))
     return 0

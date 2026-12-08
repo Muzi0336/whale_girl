@@ -22,6 +22,8 @@ def main(argv=None) -> int:
     parser.add_argument("--pid", type=int)
     parser.add_argument("--wait-seconds", type=float, default=8.0)
     parser.add_argument("--daemon", action="store_true")
+    parser.add_argument("--manage-wechat", action="store_true",
+                        help="由桥接启动并管理微信，以支持系统限制下的只读进程内存访问")
     parser.add_argument("--send", metavar="TEXT")
     parser.add_argument("--atspi-status", action="store_true")
     parser.add_argument("--atspi-visual-status", action="store_true")
@@ -37,7 +39,7 @@ def main(argv=None) -> int:
 
     try:
         if args.daemon:
-            return run_daemon()
+            return run_daemon(manage_wechat=args.manage_wechat)
         client = check_client_version()
         atspi = AtspiWechat()
         if args.atspi_visual_status:

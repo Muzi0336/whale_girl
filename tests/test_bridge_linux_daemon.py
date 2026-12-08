@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -40,6 +41,82 @@ class FakeOpener:
 
 
 class BridgeLinuxDaemonTests(unittest.TestCase):
+    def test_managed_launch_refuses_existing_manual_wechat(self):
+        with mock.patch.object(daemon, '_wechat_pids', return_value=[321]), \
+             mock.patch.object(daemon, 'spawn_wechat') as spawn:
+            with self.assertRaisesRegex(RuntimeError, '先退出微信'):
+                daemon._launch_managed_wechat('/usr/bin/wechat')
+        spawn.assert_not_called()
+
+    def test_managed_launch_returns_only_after_child_pid_is_visible(self):
+        process = mock.Mock(pid=456, poll=mock.Mock(return_value=None))
+        with mock.patch.object(daemon, '_wechat_pids', side_effect=[[], [456]]), \
+             mock.patch.object(daemon, 'spawn_wechat', return_value=process), \
+             mock.patch.object(daemon.time, 'sleep'):
+            result = daemon._launch_managed_wechat('/usr/bin/wechat')
+        self.assertIs(result, process)
+
+    def test_managed_launch_cleans_up_child_after_timeout(self):
+        process = mock.Mock(pid=456, poll=mock.Mock(return_value=None))
+        with mock.patch.object(daemon, '_wechat_pids', return_value=[]), \
+             mock.patch.object(daemon, 'spawn_wechat', return_value=process), \
+             mock.patch.object(daemon.time, 'monotonic', side_effect=[0, 2]), \
+             mock.patch.object(daemon.time, 'sleep'), \
+             mock.patch.object(daemon, '_stop_managed_wechat') as stop:
+            with self.assertRaisesRegex(RuntimeError, '超时'):
+                daemon._launch_managed_wechat('/usr/bin/wechat', timeout=1)
+        stop.assert_called_once_with(process)
+
+    def test_managed_process_cleanup_terminates_its_isolated_process_group(self):
+        process = mock.Mock(pid=456, poll=mock.Mock(return_value=None))
+        with mock.patch.object(daemon.os, 'killpg') as killpg:
+            daemon._stop_managed_wechat(process)
+        killpg.assert_called_once_with(456, daemon.signal.SIGTERM)
+        process.wait.assert_called_once_with(timeout=8)
+
+    def test_managed_process_cleanup_still_targets_group_after_leader_exits(self):
+        process = mock.Mock(pid=456, poll=mock.Mock(return_value=0))
+        with mock.patch.object(daemon.os, 'killpg') as killpg:
+            daemon._stop_managed_wechat(process)
+        killpg.assert_called_once_with(456, daemon.signal.SIGTERM)
+        process.wait.assert_not_called()
+
+    def test_key_scan_os_error_is_reported_as_recoverable_database_state(self):
+        self.assertEqual(
+            daemon._database_scan_failure(PermissionError(13, 'denied')),
+            'memory_permission_denied',
+        )
+        self.assertEqual(
+            daemon._database_scan_failure(OSError(3, 'no such process')),
+            'database_key_unavailable',
+        )
+
+    def test_database_key_scan_runs_in_background_thread(self):
+        started = threading.Event()
+        release = threading.Event()
+        result = (None, 'database_key_unavailable', 12)
+
+        def scan(_pid, _account):
+            started.set()
+            release.wait(timeout=2)
+            return result
+
+        with mock.patch.object(daemon, '_scan_database_snapshot', side_effect=scan):
+            pending = daemon._start_database_scan(123, object())
+            self.assertTrue(started.wait(timeout=1))
+            release.set()
+            self.assertEqual(pending.get(timeout=1), result)
+
+    def test_database_snapshot_scan_maps_memory_permission_failure(self):
+        from bridge_linux.db import Account
+
+        account = Account(Path('/tmp/fake'), 'fixture')
+        with mock.patch.object(daemon, 'scan_process_memory', side_effect=PermissionError(13, 'denied')):
+            workdir, reason, elapsed = daemon._scan_database_snapshot(123, account)
+        self.assertIsNone(workdir)
+        self.assertEqual(reason, 'memory_permission_denied')
+        self.assertGreaterEqual(elapsed, 0)
+
     def test_accessibility_diagnostics_do_not_claim_inbound_listener(self):
         with mock.patch.object(daemon, '_post', return_value={'ok': True}) as post:
             daemon._heartbeat(None, 123, token='fixture', atspi_ready=True,

@@ -105,6 +105,11 @@ class BridgeLinuxTests(unittest.TestCase):
         (root / "evil.py").write_text("WriteProcessMemory(None, None, None, 0, None)\n", "utf-8")
         self.assertTrue(scan_source(root))
 
+    def test_policy_rejects_termination_of_unowned_process_group(self):
+        root = Path(tempfile.mkdtemp(prefix="whale-linux-policy-"))
+        (root / "evil.py").write_text("os.killpg(pid, signal.SIGTERM)\n", "utf-8")
+        self.assertTrue(scan_source(root))
+
 
 if __name__ == "__main__":
     unittest.main()

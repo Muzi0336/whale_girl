@@ -1,7 +1,8 @@
 # Linux 微信桥
 
-只面向 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。桥接不会启动、退出或重启
-微信；微信未登录、PID 变化或权限不足时直接报告并停止对应能力。
+只面向 Ubuntu 24.04 x86_64 官方微信 `4.1.13.29`。鲸鲸启动桥接时，桥接会启动并
+管理微信，使只读数据库密钥扫描处于 Linux 允许的父子进程关系中。若发现已有微信，
+桥接会拒绝接管并提示先退出，再从鲸鲸启动。停止桥接时会关闭由该桥接启动的微信。
 
 ## 组成
 
@@ -9,7 +10,7 @@
 - `atspi.py`：区分搜索框与当前聊天编辑框，用右侧消息区几何和同组操作栏确认主
   聊天视图；发送前必须匹配会话标题、正文和控件几何。
 - `app_control.py`：拉起微信时强制开启 Qt accessibility，否则主窗口不会进入 AT-SPI 树。
-- `daemon.py`：常驻桥。读 localhost `server-port.txt`，带 token 和
+- `daemon.py`：常驻桥。受控启动微信，读 localhost `server-port.txt`，带 token 和
   `x-whale-bridge: 1` 调 webhook；首次启动只建立消息 baseline。
 - webhook 已生成但尚未确认发送的回复写入 XDG 数据目录下的 `0600` outbox：
   `pending` 可续发，`sending/uncertain` 跨重启保持阻塞且不自动重试，
@@ -53,7 +54,9 @@
 数据库验收。该模式逐页验证 HMAC，解密并合并已提交 WAL 到匿名内存文件，
 再将私有快照加载到内存 SQLite 检查 `quick_check`、会话表和文件传输助手消息结构。
 单库快照预算为 256 MiB，仅输出完整性结果和计数；不显示密钥、正文或保存明文数据库文件，
-不把密钥交给常驻桥，不代表普通权限启动器已经获得读取能力。
+不把密钥交给常驻桥。正式桥接通过 `--manage-wechat` 启动微信，让桥接进程作为微信父进程，
+以通过默认 `ptrace_scope=1` 下的只读进程访问检查。不要通过降低系统全局
+`ptrace_scope` 来修复权限问题。数据库密钥暂不可用时，桥接每 10 秒重试。
 主库页 1 认证并解密后，逻辑页数之外的完整零尾页作为未使用的预分配空间计数，
 不尝试 AES 解密；逻辑范围内的零页和任何非零页认证失败仍拒绝。
 WAL 快照按最后已认证提交帧的数据库页数截断，不按物理预分配长度扩展。
@@ -68,13 +71,14 @@ FTS tokenizer 缺失不等于消息主表不可读，也不表示搜索功能已
 ```bash
 /usr/bin/python3 -B -m unittest discover -s tests -p 'test_bridge_linux*.py' -v
 python3 -B -m bridge_linux --self-check
+python3 -B -m bridge_linux.key_probe --max-mib 512
 python3 -B -m bridge_linux --atspi-status --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-visual-status --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-read-once --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手'
 python3 -B -m bridge_linux --atspi-send '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手' --resume-existing --submit-method mouse --confirm-send
 python3 -B -m bridge_linux --atspi-clear-exact '鲸鲸 Linux 桥接自检 2026-12-07：文字发送测试。' --atspi-chat '文件传输助手'
-WHALE_LINUX_BRIDGE_SEND=1 python3 -B -m bridge_linux --daemon
+WHALE_LINUX_BRIDGE_SEND=1 python3 -B -m bridge_linux --daemon --manage-wechat
 ```
 
 发送命令只有显式 `--confirm-send` 才会真正提交；没有该参数只做预检。

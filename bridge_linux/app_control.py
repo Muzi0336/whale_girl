@@ -7,7 +7,7 @@ import shutil
 import subprocess
 
 
-def launch_wechat(executable: str | None = None) -> int:
+def spawn_wechat(executable: str | None = None) -> subprocess.Popen:
     exe = executable or shutil.which("wechat") or ""
     if not exe:
         raise RuntimeError("未找到 Linux 微信客户端")
@@ -15,7 +15,7 @@ def launch_wechat(executable: str | None = None) -> int:
     # Qt only exports the accessibility tree when one of these is enabled.
     env["QT_LINUX_ACCESSIBILITY_ALWAYS_ON"] = "1"
     env["QT_ACCESSIBILITY"] = "1"
-    proc = subprocess.Popen(
+    return subprocess.Popen(
         [exe],
         env=env,
         stdin=subprocess.DEVNULL,
@@ -23,4 +23,8 @@ def launch_wechat(executable: str | None = None) -> int:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    return int(proc.pid)
+
+
+def launch_wechat(executable: str | None = None) -> int:
+    """Compatibility wrapper for one-shot diagnostics."""
+    return int(spawn_wechat(executable).pid)
