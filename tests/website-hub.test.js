@@ -54,7 +54,7 @@ async function main() {
     assert.match(guide, /旧协议插件/);
     assert.match(guide, /重新确认权限/);
     assert.match(guide, /plugin-pre-protocol/);
-    assert.match(guide, /href="https:\/\/bot\.zyyc\.cc\/guide\/"/);
+    assert.match(guide, /href="https:\/\/wgirl\.zyyc\.cc\/guide\/"/);
     assert.match(guide, /href="\.\.\/guide\/" aria-current="page"/);
     const topics = ['install', 'model', 'wechat-bridge', 'first-reply', 'workbench-43', 'troubleshooting', 'phone-control', 'plugins', 'data', 'recovery'];
     for (const topic of topics) {
@@ -65,7 +65,9 @@ async function main() {
       assert.ok(guide.includes(`id="${feature}"`), `功能教程缺少章节 ${feature}`);
     assert.match(home, /id="phone-control" href="\.\/guide\/#phone-control"/);
     assert.match(archive, /href="\.\.\/guide\/#install"/);
-    assert.match(read('sitemap.xml'), /<loc>https:\/\/bot\.zyyc\.cc\/guide\/<\/loc>/);
+    assert.match(read('sitemap.xml'), /<loc>https:\/\/wgirl\.zyyc\.cc\/guide\/<\/loc>/);
+    assert.equal(read('CNAME').trim(), 'wgirl.zyyc.cc');
+    assert.match(home, /rel="canonical" href="https:\/\/wgirl\.zyyc\.cc\/"/);
     for (const file of ['downloads/index.html', 'downloads/v3.60/index.html', 'guide/index.html', 'plugins/index.html',
       'plugins/text-counter/index.html', 'support/index.html', 'support/transparency/index.html', 'team/index.html']) {
       assert.doesNotMatch(read(file), /class="page-brand-line"|class="page-brand-location"/,

@@ -32,11 +32,13 @@ test('UpdateService：更新只下载安装包，不再依赖源码版脚本', (
 });
 
 test('UpdateService：安装包和校验清单固定到目标版本标签', () => {
-  assert.ok(service.includes('"/releases/download/v" + latest'), '必须固定目标标签，不能跟随 latest 切换');
+  assert.match(service, /var assetBases = GetAssetBases\(latest\)/, '下载必须使用本次已选定的版本');
+  assert.match(service, /Releases \+ "\/download\/" \+ tagPrefix \+ version/, 'URL 必须固定到目标标签');
   assert.ok(service.includes('FetchSumsAsync(name, assetBases)'), '哈希必须与包使用相同的目标源');
-  assert.ok(service.includes('releases/latest/download'), '没有走 releases/latest/download');
+  assert.doesNotMatch(service, /releases\/latest\/download/, '版本下载不能跟随 Latest 切换');
   assert.ok(service.includes('SHA256SUMS.txt'), '没有下载 SHA256SUMS.txt');
-  assert.ok(service.includes('Banan1cee/whale_girl'), '仓库地址不对');
+  assert.match(service, /UpdateManifestService\.Repo/);
+  assert.match(manifestCode, /const string Repo = "whalegirl12\/whale_girl"/, '更新检查和下载必须共用新仓库');
   // 不调 GitHub API：未认证限流会直接把更新卡死
   assert.ok(!service.includes('api.github.com'), '又回去调 GitHub API 了（未认证会限流）');
 });
@@ -156,18 +158,15 @@ test('release-manifest.json 的字段与 UpdateManifest.Parse 一一对应', () 
  * 「下载校验清单失败」——知道有新版本，却一个字节都下不来。
  */
 test('UpdateService：资产（安装包 / 校验清单）有镜像回退，直连排在第一位', () => {
-  const start = service.indexOf('private static readonly string[] AssetBases');
-  assert.ok(start > 0, '没有资产源列表 AssetBases');
+  const start = service.indexOf('private static readonly string[] AssetPrefixes');
+  assert.ok(start > 0, '没有资产源前缀列表 AssetPrefixes');
   const block = service.slice(start, service.indexOf('};', start));
 
   for (const host of ['gh-proxy.com', 'ghfast.top', 'ghproxy.net']) {
     assert.ok(block.includes(host), `资产源里缺镜像 ${host}（与更新服务用的三家保持一致）`);
   }
-  assert.ok(block.includes('https://github.com/'), '资产源里没有 GitHub 直连');
-  assert.ok(
-    block.indexOf('https://github.com/') < block.indexOf('gh-proxy.com'),
-    '镜像排到了直连前面：官方源能用时不该先走第三方'
-  );
+  assert.match(block, /\{\s*"",/, '第一个前缀必须为空，先尝试 GitHub 直连');
+  assert.match(service, /mirror \+ Releases/, '镜像前缀必须拼接同一官方地址');
 });
 
 test('UpdateService：校验清单多源并行，哈希对不上就中止而不是挑一个用', () => {
