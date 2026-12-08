@@ -9,7 +9,7 @@ const { COMMIT_ID } = require('./fetch-website-data');
 const APP = 'https://github.com/whalegirl12/whale_girl';
 const APP_PATH = new URL(APP).pathname;
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
-const ORIGIN = 'https://bot.zyyc.cc/';
+const ORIGIN = 'https://wgirl.zyyc.cc/';
 const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
 const dateFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short' });
 const e = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);

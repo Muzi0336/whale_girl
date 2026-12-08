@@ -126,13 +126,14 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ### 域名
 
-正式域名是 `bot.zyyc.cc`，不要使用 `www.` 前缀。换域名时以下三处必须同时改，缺一处就会出现 canonical 与实际访问地址不一致：
+正式域名是 `wgirl.zyyc.cc`，不要使用 `www.` 前缀。换域名时同步更新以下配置：
 
-1. `website/CNAME`：只写裸域名，例如 `bot.zyyc.cc`。
+1. `website/CNAME`：只写裸域名。
 2. `index.html` 的 `<link rel="canonical">`：与 CNAME 完全一致，保留结尾 `/`。
-3. GitHub 仓库 **Settings → Pages → Custom domain**：与 CNAME 完全一致。
+3. `scripts/build-website.js` 的 `ORIGIN`：用于教程、下载页和 sitemap。
+4. GitHub 仓库 **Settings → Pages → Custom domain** 与公网 DNS：`wgirl` 的 CNAME 指向 `whalegirl12.github.io`。
 
-`website/CNAME` 会随 Actions 产物一起发布；DNS 与 Pages 自定义域名在仓库外配置，改域名时一并在对应平台更新。
+`website/CNAME` 会随 Actions 产物一起发布。GitHub Actions 部署的实际域名由 Pages 设置和公网 DNS 决定。
 
 ### 内容
 
