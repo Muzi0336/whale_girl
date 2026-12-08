@@ -2,7 +2,9 @@
 
 ## 官方下载
 
-**唯一官方渠道：[GitHub Releases](https://github.com/Banan1cee/whale_girl/releases)**
+**官方安装包渠道 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases)**
+
+迁移前安装的启动器仍会从旧仓库检查更新。4.3.1 发布后，请从上面的新仓库手动下载 Windows 安装包并覆盖安装一次。覆盖前请备份配置和数据。若安装的是临时预览版 4.99.99，改用正式版也需要手动下载。
 
 | 文件 | 说明 |
 | --- | --- |

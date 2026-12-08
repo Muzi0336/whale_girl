@@ -12,7 +12,7 @@ const release = (tag, extra = {}) => ({
   tag_name: tag, name: `鲸鲸 ${tag} · 更新`, draft: false, prerelease: false,
   published_at: '2026-11-13T08:00:00Z', body: '## 修复\n- 保留所有说明。\n\n<script>alert(1)</script>',
   assets: [{ name: `whale-girl-${tag}-setup.exe`, size: 1024,
-    browser_download_url: `https://github.com/Banan1cee/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
+    browser_download_url: `https://github.com/whalegirl12/whale_girl/releases/download/${tag}/whale-girl-${tag}-setup.exe` }],
   ...extra,
 });
 
@@ -27,11 +27,11 @@ async function main() {
 
   const output = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-website-test-'));
   try {
-    const latest = release('v4.1.0');
+    const latest = release('windows-v4.3.0');
     const old = release('v3.60');
     const preview = release('v4.2.0-rc.1', { prerelease: true });
     const data = { latest, releases: [latest, old, preview, release('v9.0.0', { draft: true })],
-      fetchedAt: '2026-11-13T08:00:00Z', sourceCommit: 'a'.repeat(40), plugins: [{
+      fetchedAt: '2026-11-13T08:00:00Z', sourceCommit: 'a'.repeat(64), plugins: [{
         Id: 'text-counter', Name: '<测试插件>', Author: 'Banan1cee', Api: 5, Level: 2, Kind: 'plugin',
         Version: '1.0.0', MinAppVersion: '4.3.0', Description: '真实目录内容。', Sha256: 'b'.repeat(64),
         Provides: { 'tool.run@1': { mode: 'tool', scope: 'manual' } }, Calls: [], DataAccess: [],
@@ -41,6 +41,9 @@ async function main() {
     buildSite({ root, output, data });
     const read = file => fs.readFileSync(path.join(output, file), 'utf8');
     const home = read('index.html');
+    const latestPage = read('downloads/windows-v4.3.0/index.html');
+    assert.match(home, /class="release-version">4\.3\.0/);
+    assert.match(latestPage, /github\.com\/whalegirl12\/whale_girl\/releases\/download\/windows-v4\.3\.0\//);
     const archive = read('downloads/index.html');
     const oldPage = read('downloads/v3.60/index.html');
     const guide = read('guide/index.html');
@@ -116,11 +119,11 @@ async function main() {
     buildSite({ root, output, data: { ...data, latest: { ...latest,
       body: '说明<!<!-- 内部注释 -->--><script>仅显示文本</script>',
     } } });
-    const commentPage = read('downloads/v4.1.0/index.html');
+    const commentPage = read('downloads/windows-v4.3.0/index.html');
     assert.doesNotMatch(commentPage, /&lt;!--/, '移除注释时不拼接出新的注释起始标记');
     assert.match(commentPage, /&lt;script&gt;仅显示文本&lt;\/script&gt;/);
     const scriptPlugin = { ...data.plugins[0], Id: 'script-tool', Name: '脚本工具', Api: 5, Level: 4,
-      Kind: 'plugin', MinAppVersion: '4.3.0', SourceIndex: 'index-v5.json', Calls: [], DataAccess: [],
+      Kind: 'plugin', MinAppVersion: '4.3.1', SourceIndex: 'index-v5.json', Calls: [], DataAccess: [],
       Download: 'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/packages/script-tool-1.0.0.zip' };
     buildSite({ root, output, data: { ...data, plugins: [...data.plugins, scriptPlugin] } });
     const scriptPage = read('plugins/script-tool/index.html');
@@ -129,8 +132,9 @@ async function main() {
     assert.match(scriptPage, /功能尚未正式发布/);
     assert.throws(() => buildSite({ root, output, data: { ...data, plugins: [{ ...scriptPlugin, Permissions: ['system.full'] }] } }), /旧接口/);
     assert.throws(() => buildSite({ root, output, data: { ...data, plugins: [{ ...scriptPlugin, SourceIndex: 'index-v3.json' }] } }), /清单/);
-    buildSite({ root, output, data: { ...data, plugins: [{ ...scriptPlugin }] } });
+    buildSite({ root, output, data: { ...data, plugins: [{ ...scriptPlugin, MinAppVersion: '4.3.0' }] } });
     assert.match(read('plugins/index.html'), /data-kind="plugin"/);
+    assert.doesNotMatch(read('plugins/script-tool/index.html'), /功能尚未正式发布/);
     buildSite({ root, output, data, tips: { updatedAt: '2026-11-13', entries: [
       { id: 'tip-example-a', date: '2026-11-12', amountMinor: 10, currency: 'CNY', consent: false },
       { id: 'tip-example-b', date: '2026-10-12', amountMinor: 20, currency: 'CNY', consent: true, name: '<示意昵称>', message: '<script>不可执行</script>' },

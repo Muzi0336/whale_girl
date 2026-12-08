@@ -2,10 +2,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { render } = require('./render-website-releases');
+const { render, releaseVersion } = require('./render-website-releases');
 const { describeError } = require('../src/infra/errors');
 const { validateSupport } = require('./website-support');
-const APP = 'https://github.com/Banan1cee/whale_girl';
+const { COMMIT_ID } = require('./fetch-website-data');
+const APP = 'https://github.com/whalegirl12/whale_girl';
+const APP_PATH = new URL(APP).pathname;
 const MARKET = 'https://github.com/Muzi0336/WG-plugins';
 const ORIGIN = 'https://bot.zyyc.cc/';
 const INDEXES = new Set(['index-v5.json', 'index-personas.json']);
@@ -266,7 +268,7 @@ function teamCards(team, prefix, preview = false) {
 function downloads(releases, latest) {
   const years = [...new Set(releases.map(item => date(item.published_at).slice(0, 4)))].sort().reverse();
   return intro('DOWNLOAD / RELEASE ARCHIVE', '把鲸鲸带回你的日常。', '最新正式版、完整更新记录与历史安装文件，都在这里。')
-    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(latest.tag_name.replace(/^v/, ''))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
+    + `<div class="download-overview"><section class="highlight-panel"><div><span class="tag"><span class="live-dot"></span>最新正式发行</span><h2>${e(releaseTitle(latest))}</h2><p>发布于 ${date(latest.published_at)} · Windows · ${latest.assets?.length || 0} 个发行文件</p><a class="button" href="./${releaseSlug(latest.tag_name)}/">查看下载与更新说明 <span aria-hidden="true">↗</span></a></div><span class="release-mark" aria-hidden="true">${e(releaseVersion(latest.tag_name))}</span></section><aside class="install-brief info-panel"><p class="eyebrow">FIRST HELLO</p><h2>三步，开始相处。</h2><ol><li>下载对应版本的安装文件</li><li>准备微信账号与模型 API Key</li><li>在桌面启动器中配置并启动</li></ol><a class="text-link" href="../guide/#install">阅读安装教程 <span aria-hidden="true">↗</span></a></aside></div>`
     + `<section class="page-section" aria-labelledby="history-heading"><div class="section-heading"><div><p class="eyebrow">RELEASE ARCHIVE</p><h2 id="history-heading">下载历史</h2></div>${link(`${APP}/releases`, 'GitHub 发行记录')}</div>`
     + searchFilters('搜索版本', '版本号或更新标题', selectFilter('发布年份', 'year', years.map(year => [year, year])) + selectFilter('发行类型', 'kind', [['stable', '正式版'], ['preview', '预览版']]))
     + `<div class="archive-list">${releases.map(item => `<article class="archive-row" data-filter-item data-search="${e(item.tag_name + ' ' + releaseTitle(item))}" data-year="${date(item.published_at).slice(0, 4)}" data-kind="${item.prerelease ? 'preview' : 'stable'}"><div class="archive-version"><span class="timeline-dot"></span><strong>${e(item.tag_name)}</strong><span>${item.prerelease ? '预览版' : item.tag_name === latest.tag_name ? '最新正式版' : '正式版'}</span></div><div class="archive-description"><h3><a href="./${releaseSlug(item.tag_name)}/">${e(releaseTitle(item))}</a></h3><span>${item.assets?.length || 0} 个发行文件</span></div><time datetime="${date(item.published_at)}">${date(item.published_at)}</time><a class="text-link" href="./${releaseSlug(item.tag_name)}/" aria-label="查看 ${e(item.tag_name)} 下载页面">版本详情 <span aria-hidden="true">↗</span></a></article>`).join('')}</div><p class="empty-state" id="filter-empty" hidden>没有找到符合条件的版本，试试其他关键词。</p></section>`;
@@ -279,7 +281,7 @@ function releasePage(item, latest) {
     try {
       const url = new URL(asset.browser_download_url);
       return url.protocol === 'https:' && url.origin === 'https://github.com' && !url.username && !url.password
-        && url.pathname.startsWith(`/Banan1cee/whale_girl/releases/download/${encodeURIComponent(item.tag_name)}/`)
+        && url.pathname.startsWith(`${APP_PATH}/releases/download/${encodeURIComponent(item.tag_name)}/`)
         && Number.isSafeInteger(asset.size) && asset.size >= 0;
     } catch { return false; }
   });
@@ -297,7 +299,7 @@ function pluginKind(item) { return item.Kind === 'persona' ? 'persona' : 'plugin
 const kinds = { persona: '人设预设', plugin: '插件' };
 
 function atLeastVersion(value, minimum) {
-  const parts = String(value).replace(/^v/i, '').split('.');
+  const parts = releaseVersion(String(value)).split('.');
   if (!parts.every(part => /^\d+$/.test(part))) return false;
   const floor = minimum.split('.').map(Number);
   for (let i = 0; i < Math.max(parts.length, floor.length); i += 1) {
@@ -308,7 +310,7 @@ function atLeastVersion(value, minimum) {
 }
 
 function validatePlugins(plugins, commit) {
-  if (!Array.isArray(plugins) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error('插件市场快照无效');
+  if (!Array.isArray(plugins) || !COMMIT_ID.test(commit)) throw new Error('插件市场快照无效');
   const ids = new Set();
   return plugins.map(item => {
     if (!/^[a-z][a-z0-9-]{0,79}$/.test(item.Id) || ids.has(item.Id)) throw new Error('插件 ID 无效或重复');
