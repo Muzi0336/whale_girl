@@ -154,7 +154,7 @@ test('侧栏有官网和赞助入口，链接直连公开地址', () => {
   }
   assert.ok(main.includes('Click="OnOpenWebsite"'), '官网按钮没接事件');
   assert.ok(main.includes('Click="OnOpenSponsor"'), '赞助按钮没接事件');
-  assert.match(code, /OfficialSite\s*=\s*"https:\/\/bot\.zyyc\.cc\/"/, '官网地址应为正式域名');
+  assert.match(code, /OfficialSite\s*=\s*"https:\/\/wgirl\.zyyc\.cc\/"/, '官网地址应为正式域名');
   assert.match(code, /SponsorPage\s*=\s*"https:\/\/afdian\.com\/a\/Banan1ce"/, '赞助地址应为团队爱发电主页');
   assert.match(code, /ProcessStartInfo\(url\)\s*\{\s*UseShellExecute\s*=\s*true\s*\}/, '链接应交给系统默认浏览器');
 });
@@ -165,7 +165,7 @@ test('启动器移除历史版本入口，恢复说明转到官网', () => {
   assert.doesNotMatch(view, /BtnVersionHistory|OnOpenVersionHistory|Content="历史版本"/);
   assert.doesNotMatch(code, /OnOpenVersionHistory|new VersionHistoryPanel/);
   assert.ok(!fs.existsSync(path.join(__dirname, '../launcher/Views/VersionHistoryPanel.cs')));
-  assert.ok(code.includes("https://bot.zyyc.cc/guide/#recovery"));
+  assert.ok(code.includes("{OfficialSite}guide/#recovery"));
 });
 
 test('表情包、发送方式与语音开关提示前台焦点占用', () => {

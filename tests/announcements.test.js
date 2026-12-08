@@ -29,9 +29,9 @@ const SOURCE = 'launcher/AnnouncementFeed.cs';
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];
 // 与 AnnouncementFeed.AllowedUrlHosts 一致：公告里唯一有副作用的动作是打开链接。
-const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'bot.zyyc.cc', 'afdian.com'];
+const URL_HOSTS = ['github.com', 'raw.githubusercontent.com', 'wgirl.zyyc.cc', 'afdian.com'];
 // 拉取源的主机名（GitHub 直连 / 镜像 / CDN / 自家官网 / 发布页资产）。
-const SOURCE_HOSTS = ['raw.githubusercontent.com', 'gh-proxy.com', 'cdn.jsdelivr.net', 'bot.zyyc.cc', 'github.com'];
+const SOURCE_HOSTS = ['raw.githubusercontent.com', 'gh-proxy.com', 'cdn.jsdelivr.net', 'wgirl.zyyc.cc', 'github.com'];
 
 const ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const VERSION_RE = /^[vV]?\d+(?:\.\d+){1,3}$/;
