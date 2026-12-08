@@ -75,7 +75,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             python3-gi gir1.2-gtk-4.0 libgtk-4-1 libgtk-4-bin \
             libgtk-4-dev pkg-config desktop-file-utils \
-            python3-cryptography xvfb patchelf librsvg2-common
+            python3-cryptography xvfb x11-utils patchelf librsvg2-common
 
       - name: 解析 Linux 版本
         id: ver
