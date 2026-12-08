@@ -69,10 +69,6 @@ jobs:
         with:
           node-version: 24
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: 安装 Linux 构建与烟测依赖
         run: |
           sudo apt-get update
@@ -97,10 +93,10 @@ jobs:
       - name: 单元测试
         run: |
           node --test tests/platform-version.test.js tests/platform-paths.test.js tests/platform-status.test.js
-          python3 -B -m unittest tests.test_bridge_linux -v
+          /usr/bin/python3 -B -m unittest tests.test_bridge_linux -v
 
       - name: GTK 自检
-        run: PYTHONPATH=linux python3 -B -m whale_gtk --self-check
+        run: PYTHONPATH=linux /usr/bin/python3 -B -m whale_gtk --self-check
 
       - name: 准备仓库内 Linux 打包工具
         run: |
@@ -126,7 +122,7 @@ jobs:
           test -f /usr/share/applications/whale-girl.desktop
           test -f /usr/lib/systemd/user/whale-girl.service
           test -f /opt/whale-girl/server.js
-          WHALE_APP_ROOT=/opt/whale-girl PYTHONPATH=/opt/whale-girl/linux xvfb-run -a python3 -B -m whale_gtk --self-check
+          WHALE_APP_ROOT=/opt/whale-girl PYTHONPATH=/opt/whale-girl/linux xvfb-run -a /usr/bin/python3 -B -m whale_gtk --self-check
           mkdir -p /tmp/whale-user-data
           WHALE_CONFIG_HOME=/tmp/whale-user-data/config WHALE_DATA_HOME=/tmp/whale-user-data/data \
             /opt/whale-girl/runtime/node /opt/whale-girl/server.js --doctor
