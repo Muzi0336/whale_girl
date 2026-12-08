@@ -65,8 +65,8 @@ function parityFailure(status, reason) {
 }
 
 function readLegacyFeatureParity(root) {
-  const file = path.join(root, 'linux', 'feature-parity.json');
   try {
+    const file = path.join(root, 'linux', 'feature-parity.json');
     const value = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
     const features = Array.isArray(value.features) ? value.features : [];
     const incomplete = features
