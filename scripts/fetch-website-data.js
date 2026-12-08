@@ -3,9 +3,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { describeError } = require('../src/infra/errors');
-const APP = 'Banan1cee/whale_girl';
+const APP = 'whalegirl12/whale_girl';
 const MARKET = 'Muzi0336/WG-plugins';
 const INDEXES = ['index-v5.json', 'index-personas.json'];
+const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 async function collectPages(readPage) {
   const result = [];
@@ -67,7 +68,7 @@ async function fetchData(token = process.env.GH_TOKEN) {
     collectPages(page => getJson(`${api(APP)}/releases?per_page=100&page=${page}`, token)),
     getJson(`${api(MARKET)}/commits/main`, token),
   ]);
-  if (!/^[a-f0-9]{40}$/.test(head.sha)) throw new Error('插件市场源码 commit 无效');
+  if (!COMMIT_ID.test(head.sha)) throw new Error('插件市场源码 commit 无效');
   const catalogs = await Promise.all(INDEXES.map(async index => {
     let items;
     try { items = await getJson(`https://raw.githubusercontent.com/${MARKET}/${head.sha}/${index}`); }
@@ -92,4 +93,4 @@ if (require.main === module) {
   }).catch(error => { console.error(describeError(error)); process.exitCode = 1; });
 }
 
-module.exports = { collectPages, fetchData };
+module.exports = { catalogEntry, collectPages, fetchData, COMMIT_ID };

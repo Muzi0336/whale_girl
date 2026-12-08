@@ -2,7 +2,7 @@
 
 # 🐋 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
+[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
@@ -17,7 +17,7 @@ Ubuntu 24.04 x86_64 另有一套独立的 GTK4 控制台 `whale-girl` 和原生
 AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
 [`CHANGELOG-LINUX.md`](CHANGELOG-LINUX.md)。
 
-> **想直接使用？** 到 [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 下载 `whale-girl-*-setup.exe`。
+> **想直接使用？** 到 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe`。
 > 安装包已带 Node.js、Python 3.12 和 .NET 10 桌面运行时，装完不用再补依赖。
 
 ---
@@ -51,7 +51,7 @@ AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
 
 ## 安装与首次启动
 
-1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 下载 `whale-girl-*-setup.exe` 并运行。
+1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe` 并运行。
 2. 打开桌面上的 **鲸鲸** 快捷方式。
 3. 在启动器「设置」里选择模型服务商，填入 API Key。
 4. 打开「微信桥接」，选择账号，点右上角「启动」。

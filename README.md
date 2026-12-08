@@ -2,7 +2,7 @@
 
 # 🐋 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
+[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
@@ -17,7 +17,7 @@ Ubuntu 24.04 x86_64 has an independent GTK4 console (`whale-girl`) and native
 AT-SPI/SQLCipher bridge. Linux versions and releases are tracked separately in
 [`docs/CHANGELOG-LINUX.md`](docs/CHANGELOG-LINUX.md).
 
-> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99).
+> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
 > The installer includes Node.js, Python 3.12 and the .NET 10 desktop runtime, so no extra downloads are needed.
 
 ---
@@ -49,7 +49,7 @@ Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12
 
 ## Install and first run
 
-1. Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) and run it.
+1. Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) and run it.
 2. Open the **Whale Girl** desktop shortcut.
 3. In the launcher, open **Settings**, choose a model provider, and fill in the API key.
 4. Open **WeChat bridge**, select the account, then press **Start**.

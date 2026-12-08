@@ -221,9 +221,9 @@ jobs:
           # 不传的话 CI 出的 exe 文件属性会永远停在 csproj 那个值，
           # 和安装包 / release-manifest.json 对不上。
           $packageVersion = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
-          $metaArgs = @($packageVersion)
+          $metaArgs = @('windows')
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $metaArgs += @('--tag', $env:GITHUB_REF_NAME) }
-          $metaJson = node scripts/version-policy.js @metaArgs
+          $metaJson = node scripts/platform-version.js @metaArgs
           if ($LASTEXITCODE -ne 0) { throw '版本元数据无效' }
           $meta = $metaJson | ConvertFrom-Json
           if ($meta.version -ne $env:version) { throw '工作流版本与package版本不一致' }
