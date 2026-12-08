@@ -30,7 +30,7 @@ test('bump arithmetic preserves legacy ordinary style and gives hotfix an explic
 test('both artifact workflows use the shared values and fail mismatched actual properties', () => {
   for (const file of ['.github/workflows/build.yml', '.github/workflows/installer.yml']) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.match(text, /scripts\/version-policy\.js/);
+    assert.match(text, /scripts\/platform-version\.js/);
     assert.match(text, /"-p:Version=\$\(\$meta\.version\)"/);
     assert.match(text, /"-p:FileVersion=\$\(\$meta\.fileVersion\)"/);
     assert.match(text, /FileVersion.*-ne.*\$meta\.fileVersion/);
@@ -42,7 +42,7 @@ test('actual PowerShell-to-native argv renders metadata fields as four exact pro
   const { spawnSync } = require('node:child_process');
   const currentVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
   const expectedFileVersion = [...currentVersion.split('.'), '0', '0'].slice(0, 4).join('.');
-  const meta = require('../scripts/version-policy').versionMetadata(currentVersion);
+  const meta = require('../scripts/platform-version').resolvePlatform('windows');
   assert.deepEqual([meta.version, meta.fileVersion, meta.productVersion], [currentVersion, expectedFileVersion, currentVersion]);
   const q = (text) => "'" + text.replace(/'/g, "''") + "'";
   for (const file of ['.github/workflows/build.yml', '.github/workflows/installer.yml']) {

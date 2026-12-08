@@ -27,7 +27,7 @@
 ## 什么时候签
 
 - 只有**发行构建**才会请求签名：
-  - 打 `v*` tag 触发时用签名策略 `release-signing`（该策略在 SignPath 后台配成**人工审批**：
+  - 打 `windows-v*` tag 触发时用签名策略 `release-signing`（该策略在 SignPath 后台配成**人工审批**：
     每个签名请求都要项目批准人点一下）
   - 手动 `workflow_dispatch` 触发时同上
   - 其它分支的构建（`test/**`）用 `test-signing`，签出来只作为 Artifact 留着验证，
