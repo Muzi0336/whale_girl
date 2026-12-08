@@ -17,7 +17,7 @@ Ubuntu 24.04 x86_64 has an independent GTK4 console (`whale-girl`) and native
 AT-SPI/SQLCipher bridge. Linux versions and releases are tracked separately in
 [`docs/CHANGELOG-LINUX.md`](docs/CHANGELOG-LINUX.md).
 
-> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest).
+> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99).
 > The installer includes Node.js, Python 3.12 and the .NET 10 desktop runtime, so no extra downloads are needed.
 
 ---

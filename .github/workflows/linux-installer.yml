@@ -10,7 +10,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: linux-installer-${{ github.ref }}
@@ -39,16 +39,20 @@ jobs:
           build=true
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-            base_ver=$(git show FETCH_HEAD:linux/package.json | jq -r .version)
-            head_ver=$(jq -r .version linux/package.json)
-            base_minor=${base_ver#*.}; base_minor=${base_minor%%.*}
-            head_minor=${head_ver#*.}; head_minor=${head_minor%%.*}
-            if [ "${head_ver%%.*}" -gt "${base_ver%%.*}" ] || [ "${head_ver%%.*}" -eq "${base_ver%%.*}" ] && [ "$head_minor" -gt "$base_minor" ]; then
-              build=true
+            if git cat-file -e FETCH_HEAD:linux/package.json 2>/dev/null; then
+              base_ver=$(git show FETCH_HEAD:linux/package.json | jq -r .version)
+              head_ver=$(jq -r .version linux/package.json)
+              base_minor=${base_ver#*.}; base_minor=${base_minor%%.*}
+              head_minor=${head_ver#*.}; head_minor=${head_minor%%.*}
+              if [ "${head_ver%%.*}" -gt "${base_ver%%.*}" ] || { [ "${head_ver%%.*}" -eq "${base_ver%%.*}" ] && [ "$head_minor" -gt "$base_minor" ]; }; then
+                build=true
+              else
+                build=false
+              fi
+              echo "base=$base_ver head=$head_ver build=$build"
             else
-              build=false
+              echo "Linux packaging is new on this branch; build the first package."
             fi
-            echo "base=$base_ver head=$head_ver build=$build"
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
@@ -136,7 +140,13 @@ jobs:
       - name: 校验值
         run: |
           cd artifacts/linux
-          sha256sum *.deb *.AppImage > SHA256SUMS-linux.txt
+          shopt -s nullglob
+          packages=(*.deb *.AppImage)
+          if (( ${#packages[@]} == 0 )); then
+            echo "No Linux packages to checksum." >&2
+            exit 1
+          fi
+          sha256sum -- "${packages[@]}" > SHA256SUMS-linux.txt
           cat SHA256SUMS-linux.txt
 
       - name: 上传 Linux 测试包

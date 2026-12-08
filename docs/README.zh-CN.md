@@ -17,7 +17,7 @@ Ubuntu 24.04 x86_64 另有一套独立的 GTK4 控制台 `whale-girl` 和原生
 AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
 [`CHANGELOG-LINUX.md`](CHANGELOG-LINUX.md)。
 
-> **想直接使用？** 到 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe`。
+> **想直接使用？** 到 [Releases](https://github.com/whalegirl12/whale_girl/releases/tag/v4.99.99) 下载 `whale-girl-*-setup.exe`。
 > 安装包已带 Node.js、Python 3.12 和 .NET 10 桌面运行时，装完不用再补依赖。
 
 ---
