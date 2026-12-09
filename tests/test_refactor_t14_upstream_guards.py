@@ -234,7 +234,7 @@ class QuoteDiscriminationTests(unittest.TestCase):
         post = self.receive(text, '文件')
         post.assert_called_once()
         self.assertEqual(post.call_args.kwargs['json']['text'],
-                         '分享了一个链接：fixture attachment https://example.invalid/fixture')
+                         '分享了文件：fixture attachment（仅文件信息，未读取内容）')
         self.receive(self.VALID, '文件', only_chats=('other-chat',)).assert_not_called()
 
     def test_quoted_photo_uses_original_server_id_and_shard(self):

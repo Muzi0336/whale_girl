@@ -87,6 +87,9 @@ Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: p
 ; （4.0 的 CI 烟测就是这么发现 comtypes.tools 缺文件的）。
 Source: "..\launcher\publish\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion
+; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
+Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
+Source: "..\scripts\tools\uia-diag.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
 Source: "..\scripts\migrate-memory.js"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "..\scripts\migrate\import-4.0.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion

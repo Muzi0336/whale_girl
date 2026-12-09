@@ -359,6 +359,9 @@ class ReceiverMixin:
                     key_missing = key_missing or '密钥' in str(exc)
                     return b''
                 if not candidate:
+                    from media_status import diagnostic
+                    G.log_throttled('image-status:%s:%s:%s' % (user, shard, lid),
+                                    '图片未取到：' + diagnostic(media, 'image', user, lid, shard), ttl=60)
                     return b''
                 try:
                     with open(candidate, 'rb') as stream:
@@ -658,7 +661,8 @@ class ReceiverMixin:
                 return ''
             path = self._get_media().download_voice(user, int(lid), shard=shard)
             if not path:
-                G.log('语音没落盘（这条微信没缓存到本地），跳过')
+                from media_status import diagnostic
+                G.log('语音未取到：' + diagnostic(self._get_media(), 'voice', user, lid, shard))
                 return ''
             try:
                 import pysilk
@@ -819,14 +823,10 @@ class ReceiverMixin:
                 if 'finderfeed' in _low or '<type>51</type>' in _low or ('视频号' in content and '<url>' in _low):
                     G.log('收到视频号卡片，装死（不识别不回）')
                     return
-                import re as _re
-                mu = _re.search('<url>(.*?)</url>', content, _re.S)
-                mt = _re.search('<title>(.*?)</title>', content, _re.S)
-                if mu:
-                    title = (mt.group(1).strip() if mt else '')[:60]
-                    # 分享卡片 XML 会转义 URL 查询参数的 &。
-                    link_url = html.unescape(mu.group(1).strip())
-                    content = '分享了一个链接：%s %s' % (title, link_url)
+                from message_content import summarize
+                summary = summarize(quote_source)
+                if summary:
+                    content = summary
                 else:
                     skipped('卡片/链接/文件消息没有可读正文（类型=%s）' % (mtype or '未知'))
                     return
@@ -961,6 +961,9 @@ class ReceiverMixin:
                 if self.token:
                     headers['x-bot-token'] = self.token
                 # 模型生成耗时由内核控制，桥接不再用 120 秒读超时截断本轮回复。
+                if getattr(self, 'inbox', None) and msg.get('_inbox_ids'):
+                    self.inbox.transition(msg['_inbox_ids'], 'sending')
+                    msg['_inbox_effect'] = True
                 r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers, timeout=(10, None))
                 if r.status_code != 200:
                     if flow:
@@ -994,6 +997,7 @@ class ReceiverMixin:
             if G.CONN_STATE.get('ok') is not True:
                 G.CONN_STATE['ok'] = True
                 G.log('已连上鲸鲸服务：', self.bot_url.rsplit('/webhook', 1)[0])
+            msg['_inbox_webhook_ok'] = True
             target = self.display_name(username)
             pat_requested = data.get('pat') is True
             if pat_requested:
@@ -1091,6 +1095,8 @@ class ReceiverMixin:
             elif G.STICKER_TEST_ON:
                 G.log('[sticker] stage=delivery result=skip reason=no_job_in_reply')
         except Exception as e:
+            if msg.get('_inbox_effect'):
+                msg['_inbox_webhook_ok'] = False
             G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                   % (G.safe_id(msg.get('username') or ''),
                      msg.get('shard') or '', msg.get('local_id'), e))
@@ -1113,9 +1119,14 @@ class ReceiverMixin:
                 parts.append(text)
             ids.append(str(m.get('local_id')))
         if not parts:
+            keys = [key for item in run for key in item.get('_inbox_ids', [])]
+            if keys:
+                merged['_inbox_ids'] = keys
+                return [merged]
             return [run[-1]]
         merged['content'] = '\n'.join(parts)
         merged['local_id'] = '|'.join(ids)
+        merged['_inbox_ids'] = [key for item in run for key in item.get('_inbox_ids', [])]
         G.log('合并 %d 条连发消息一起回：%s' % (len(run), G.safe_text(' / '.join(parts))))
         return [merged]
 
@@ -1137,18 +1148,62 @@ class ReceiverMixin:
             todo = self.merge_text_batch(run, username) if G.mergeable(run) else run
             for msg in todo:
                 try:
+                    inbox = getattr(self, 'inbox', None)
+                    keys = msg.get('_inbox_ids', [])
+                    if inbox:
+                        inbox.transition(keys, 'processing')
                     self.on_message_inner(msg, listener)
+                    if inbox:
+                        state = 'uncertain' if msg.get('_inbox_effect') and not msg.get('_inbox_webhook_ok') else 'done'
+                        inbox.transition(keys, state)
                 except Exception as e:
+                    if getattr(self, 'inbox', None):
+                        self.inbox.defer(msg.get('_inbox_ids', []), 'uncertain' if msg.get('_inbox_effect') else 'pending')
                     G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                           % (G.safe_id((msg or {}).get('username') or ''),
                              (msg or {}).get('shard') or '',
                              (msg or {}).get('local_id'), e))
 
+    def inbox_watch(self):
+        last_prune = 0
+        while True:
+            claimed = []
+            try:
+                claimed = self.inbox.pending()
+                while claimed:
+                    msg = claimed[0]
+                    keys = msg['_inbox_ids']
+                    created = float(msg.get('create_time') or 0)
+                    if created and G.time.time() - created > G.STALE_AFTER:
+                        self.inbox.transition(keys, 'expired')
+                    elif self.batches.pending(msg.get('username') or 'unknown') >= self.batches.limit:
+                        self.inbox.release(keys)
+                    else:
+                        self.on_message(msg, self.listener)
+                    claimed.pop(0)
+                if G.time.time() - last_prune >= 60:
+                    self.inbox.prune()
+                    last_prune = G.time.time()
+            except Exception as exc:
+                # A failed DB operation must not strand unvisited claims.
+                for item in claimed:
+                    self.inbox.release(item.get('_inbox_ids', []))
+                G.log_throttled('inbox-recovery', '本地收件恢复暂不可用 type=%s' % type(exc).__name__, ttl=60)
+            G.time.sleep(0.5)
+
     def on_message(self, msg, listener):
+        inbox = getattr(self, 'inbox', None)
+        if inbox is not None and not msg.get('_inbox_ids'):
+            created = float(msg.get('create_time') or 0)
+            if created and (created < G.START_TS - G.SKIP_OLDER_THAN or G.time.time() - created > G.STALE_AFTER):
+                return
+            # No watermark acknowledgement before the durable FULL commit.
+            inbox.accept(msg)
+            return
         try:
             username = msg.get('username') or ''
             create_time = float(msg.get('create_time') or 0)
-            if create_time and create_time < G.START_TS - G.SKIP_OLDER_THAN:
+            if not msg.get('_inbox_ids') and create_time and create_time < G.START_TS - G.SKIP_OLDER_THAN:
                 G.log_throttled(
                     'msg-too-old:%s' % (username or 'unknown'),
                     '消息未处理：早于本次启动太多（消息id=%s:%s，创建时间=%s）'
@@ -1156,7 +1211,7 @@ class ReceiverMixin:
                     ttl=60,
                 )
                 return
-            if create_time and G.time.time() - create_time > G.STALE_AFTER:
+            if not msg.get('_inbox_ids') and create_time and G.time.time() - create_time > G.STALE_AFTER:
                 G.log('跳过过期消息（%.0fs 前）：%s' % (G.time.time() - create_time, G.safe_text(msg.get('content') or '')))
                 return
             chat = username or 'unknown'
@@ -1176,6 +1231,9 @@ class ReceiverMixin:
                         G.log('消息入队失败：', repr(inner))
                     if not queued:
                         self.batches.release(chat)
+                        if inbox is not None:
+                            for pending in self.batches.take(chat):
+                                inbox.release(pending.get("_inbox_ids", []))
                         G.log_throttled(
                             'queue-closed:%s' % chat,
                             '消息没能排上队（调度已关闭）：会话=%s 消息id=%s:%s'
@@ -1191,6 +1249,9 @@ class ReceiverMixin:
                     G.log('消息入队失败：', repr(inner))
                 if not queued:
                     self.batches.release(chat)
+                    if inbox is not None:
+                        for pending in self.batches.take(chat):
+                            inbox.release(pending.get("_inbox_ids", []))
                     G.log_throttled(
                         'queue-closed:%s' % chat,
                         '消息没能排上队（调度已关闭）：会话=%s 消息id=%s:%s'
@@ -1198,6 +1259,8 @@ class ReceiverMixin:
                         ttl=60,
                     )
         except Exception as e:
+            if inbox is not None:
+                inbox.release(msg.get('_inbox_ids', []))
             G.log('提交消息处理失败：', repr(e))
 
     def recent_chats(self, limit=2, within=1800):

@@ -60,9 +60,11 @@ jobs:
           $legacyWasm = Matches @('^src/plugins/', '^tests/legacy-wasm-mapper/', '^launcher/(PluginRuntime|PluginWasm|PluginManifest)')
           $plugin = Matches @('^launcher/Plugin', '^launcher/Views/Plugin', '^tests/plugin-market/', '^tests/plugin-market-ui\.test\.js$', '^src/plugins/', '^src/services/plugin')
           $lifecycle = Matches @('^launcher/(RuntimeSupervisor|Runtime|Process|MainWindow)', '^tests/launcher/Checks/', '^tests/launcher/FakeBridge/', '^scripts/test-launcher\.ps1$')
+          $groupIdle = Matches @('^launcher/(ContactDirectory|Views/ContactCheckList|Views/ReminderPage)', '^tests/launcher/GroupIdleChecks/', '^src/services/groupIdle\.js$', '^bridge/group_idle\.py$')
           foreach ($pair in @{
             python = $python; update = $update; voice = $voice; diagnostics = $diagnostics
             config = $config; 'legacy-wasm' = $legacyWasm; plugin = $plugin; lifecycle = $lifecycle
+            'group-idle' = $groupIdle
           }.GetEnumerator()) {
             "$($pair.Key)=$($pair.Value)" >> $env:GITHUB_OUTPUT
           }
@@ -219,6 +221,11 @@ jobs:
         if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.lifecycle == 'true')
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-lifecycle --report artifacts/test-tasks/launcher-lifecycle.json
+
+      - name: 启动器群聊开话题回归
+        if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.group-idle == 'true')
+        shell: pwsh
+        run: node scripts/test-tasks.js --task launcher-group-idle --report artifacts/test-tasks/launcher-group-idle.json
 
       - name: 启动器诊断页与维护安全回归
         if: always() && (github.event_name != 'pull_request' || steps.changed.outputs.diagnostics == 'true')

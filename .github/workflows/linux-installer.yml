@@ -94,7 +94,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-gi gir1.2-atspi-2.0 gir1.2-gtk-3.0 gir1.2-gtk-4.0 libgtk-4-1 libgtk-4-bin \
-            libgtk-4-dev pkg-config desktop-file-utils \
+            libgtk-4-dev pkg-config gobject-introspection desktop-file-utils \
             python3-cryptography xvfb xauth x11-utils patchelf librsvg2-common
 
       - name: 解析 Linux 版本
@@ -153,8 +153,16 @@ jobs:
       - name: AppImage 自检
         if: github.event_name != 'pull_request'
         run: |
+          set +e
           chmod +x artifacts/linux/WhaleGirl-*-x86_64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 artifacts/linux/WhaleGirl-*-x86_64.AppImage --self-check
+          timeout --kill-after=2s 10s env APPIMAGE_EXTRACT_AND_RUN=1 \
+            xvfb-run -a artifacts/linux/WhaleGirl-*-x86_64.AppImage > /tmp/whale-appimage-smoke.log 2>&1
+          status=$?
+          cat /tmp/whale-appimage-smoke.log
+          if [ "$status" -ne 124 ]; then
+            echo "AppImage exited before smoke timeout: $status" >&2
+            exit 1
+          fi
 
       - name: 校验值
         run: |

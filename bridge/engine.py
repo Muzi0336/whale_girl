@@ -84,6 +84,8 @@ MASTER_WXID = ''
 # 与内核/配置模板一致；旧配置缺字段时，WAL 快照延迟不应吞掉刚收到的消息。
 STALE_AFTER = float(os.environ.get('WHALE_STALE_AFTER', '120'))
 _GROUP_SENDER_PREFIX_RE = re.compile('^[A-Za-z][A-Za-z0-9_\\-]{3,}:(?!/)\\s*')
+GROUP_IDLE_ENABLED = False
+GROUP_IDLE_GROUPS = ()
 CARE_ENABLED = False
 CARE_ALLOW_GROUPS = False
 CARE_ONLY_MASTER = True
