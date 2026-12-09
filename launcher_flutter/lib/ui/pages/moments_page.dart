@@ -1,0 +1,267 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/launcher_controller.dart';
+import '../../app/launcher_theme.dart';
+import '../../data/api/launcher_api.dart';
+import '../../ui/widgets/launcher_widgets.dart';
+
+class MomentsPage extends StatefulWidget {
+  const MomentsPage({super.key, required this.controller});
+  final LauncherAppController controller;
+
+  @override
+  State<MomentsPage> createState() => _MomentsPageState();
+}
+
+class _MomentsPageState extends State<MomentsPage> {
+  bool _enabled = false;
+  bool _scheduled = false;
+  bool _moodImages = true;
+  bool _onlySelf = false;
+  double _hours = 6;
+  double _daily = 1;
+  final _keyword = TextEditingController();
+  final _publisher = TextEditingController();
+  List<Map<String, dynamic>> _posts = const <Map<String, dynamic>>[];
+  bool _reading = false;
+  String? _readError;
+
+  LauncherAppController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+  }
+
+  @override
+  void dispose() {
+    _keyword.dispose();
+    _publisher.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      final data = await c.api.get('/api/moments/settings');
+      final value = data.data['settings'] is Map<String, dynamic>
+          ? data.data['settings'] as Map<String, dynamic>
+          : data.data;
+      if (!mounted) return;
+      setState(() {
+        _enabled = value['enabled'] == true;
+        _scheduled = value['scheduled'] == true;
+        _moodImages = value['moodImages'] != false;
+        _hours = (value['everyHours'] as num?)?.toDouble() ?? 6;
+        _daily = (value['dailyLimit'] as num?)?.toDouble() ?? 1;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    await c.savePatch(<String, dynamic>{
+      'moments.enabled': _enabled,
+      'moments.scheduled': _scheduled,
+      'moments.moodImages': _moodImages,
+      'moments.everyHours': _hours.round(),
+      'moments.dailyLimit': _daily.round(),
+    }, done: '朋友圈自动发表设置已保存');
+  }
+
+  Future<void> _read() async {
+    setState(() {
+      _reading = true;
+      _readError = null;
+    });
+    try {
+      final result = await c.api.momentsLatest();
+      final raw = result['posts'] ?? result['items'] ?? result['latest'];
+      if (!mounted) return;
+      setState(() {
+        _reading = false;
+        _posts = raw is List
+            ? raw
+                .whereType<Map<String, dynamic>>()
+                .map((item) => Map<String, dynamic>.from(item))
+                .toList()
+            : const <Map<String, dynamic>>[];
+      });
+    } on LauncherApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _reading = false;
+        _readError = error.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return PageScroll(
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const PageHeader(
+              title: '朋友圈',
+              subtitle:
+                  '读取使用当前桥接账号的本地缓存，未浏览过的动态可能不在缓存里。互动会短暂操作微信窗口，执行后请在微信中确认。',
+            ),
+            const SizedBox(height: 12),
+            LauncherCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const H2('自动发表朋友圈（OCR 实验）'),
+                    const SizedBox(height: 5),
+                    const Small('定时发表会参考近期微信群聊和私聊，包含与主人的聊天。'),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 16, runSpacing: 8, children: <Widget>[
+                      LauncherCheckbox(
+                          value: _enabled,
+                          label: '启用朋友圈发表（强制前台）',
+                          onChanged: (value) =>
+                              setState(() => _enabled = value)),
+                      LauncherCheckbox(
+                          value: _scheduled,
+                          label: '定时自动发表',
+                          onChanged: (value) =>
+                              setState(() => _scheduled = value)),
+                      LauncherCheckbox(
+                          value: _moodImages,
+                          label: '按情绪配一张图片',
+                          onChanged: (value) =>
+                              setState(() => _moodImages = value)),
+                    ]),
+                    const SizedBox(height: 6),
+                    const Small('设置可手动保存，切换页面或退出时会暂存。启用发表后，微信消息会占用前台发送。'),
+                    const SizedBox(height: 14),
+                    Row(children: <Widget>[
+                      const Label('每隔（小时）'),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                          width: 72,
+                          child: LauncherField(
+                              controller: TextEditingController(
+                                  text: '${_hours.round()}'),
+                              keyboardType: TextInputType.number,
+                              onChanged: (value) =>
+                                  _hours = double.tryParse(value) ?? _hours)),
+                      const SizedBox(width: 26),
+                      const Label('每天最多'),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                          width: 72,
+                          child: LauncherField(
+                              controller: TextEditingController(
+                                  text: '${_daily.round()}'),
+                              keyboardType: TextInputType.number,
+                              onChanged: (value) =>
+                                  _daily = double.tryParse(value) ?? _daily)),
+                    ]),
+                    const SizedBox(height: 12),
+                    Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                      LauncherButton('保存自动发表设置',
+                          kind: LauncherButtonKind.primary, onPressed: _save),
+                      LauncherButton('立即发表一条',
+                          onPressed: c.snapshot.nodeUp
+                              ? () => c.savePatch(
+                                  <String, dynamic>{'moments.publishNow': true},
+                                  done: '立即发表已排队')
+                              : null),
+                      LauncherButton('刷新状态', onPressed: _loadSettings),
+                    ]),
+                    const SizedBox(height: 8),
+                    const Small(
+                        '立即发表会根据近期聊天生成文案，不占自动发表额度。按文案心情从开心、傲娇或炸毛目录选图，间隔支持小数小时，每日上限填 0 表示不限。'),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                      LauncherButton('开心图片目录', onPressed: c.openDataDirectory),
+                      LauncherButton('傲娇图片目录', onPressed: c.openDataDirectory),
+                      LauncherButton('炸毛图片目录', onPressed: c.openDataDirectory),
+                    ]),
+                    const SizedBox(height: 8),
+                    const Small(
+                        '内置配图与表情包使用相同的开心、傲娇、炸毛图片；每类 9 张，自动滚加。也可加入 PNG/JPG，单张最多 8 MB。'),
+                  ]),
+            ),
+            const SizedBox(height: 12),
+            LauncherCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(children: <Widget>[
+                      const Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                            H2('读取本地缓存'),
+                            SizedBox(height: 4),
+                            Small('不打开微信界面，也不下载媒体。'),
+                          ])),
+                      LauncherCheckbox(
+                          value: _onlySelf,
+                          label: '只看自己',
+                          onChanged: (value) =>
+                              setState(() => _onlySelf = value)),
+                    ]),
+                    const SizedBox(height: 12),
+                    LauncherField(label: '正文关键词（可留空）', controller: _keyword),
+                    const SizedBox(height: 12),
+                    LauncherField(
+                        label: '发布者内部 ID（可留空，不是昵称）', controller: _publisher),
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: LauncherButton(_reading ? '读取中…' : '读取最近 20 条',
+                          kind: LauncherButtonKind.primary,
+                          onPressed: _reading ? null : _read),
+                    ),
+                    const SizedBox(height: 6),
+                    const Small('本页不保存历史；离开页面即清空输入。读取结果会留一份最快缓存给主人回答。'),
+                  ]),
+            ),
+            if (_readError != null || _posts.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 12),
+              LauncherCard(
+                child: _readError != null
+                    ? Row(children: <Widget>[
+                        Icon(Icons.error_outline, color: colors.bad, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(child: Small('读取失败：$_readError')),
+                        LauncherButton('重试', onPressed: _read),
+                      ])
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                            const H2('读取结果'),
+                            const SizedBox(height: 8),
+                            for (final post in _posts)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                    color: colors.surface3,
+                                    borderRadius: BorderRadius.circular(8)),
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Small(
+                                          '${post['author'] ?? post['who'] ?? '未知发布者'} · ${post['time'] ?? ''}',
+                                          color: colors.text2),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                          '${post['text'] ?? post['content'] ?? ''}',
+                                          style: TextStyle(
+                                              color: colors.text,
+                                              fontSize: 12.5)),
+                                    ]),
+                              ),
+                          ]),
+              ),
+            ],
+          ]),
+    );
+  }
+}
