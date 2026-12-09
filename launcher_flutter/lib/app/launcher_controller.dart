@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
+import '../data/plugins/plugin_market_service.dart';
 import '../platform/launcher_platform.dart';
 
 enum LauncherPage {
@@ -28,12 +29,16 @@ class LauncherAppController extends ChangeNotifier {
   LauncherAppController({
     required this.platform,
     LauncherApi? api,
+    PluginMarketService? pluginMarket,
     LauncherUiConfig? initialConfig,
   })  : api = api ?? LauncherApi(),
+        pluginMarket = pluginMarket ??
+            PluginMarketService(rootDirectory: platform.rootDirectory),
         _config = initialConfig ?? const LauncherUiConfig();
 
   final LauncherPlatform platform;
   final LauncherApi api;
+  final PluginMarketService pluginMarket;
   LauncherUiConfig _config;
   LauncherRuntimeSnapshot snapshot = const LauncherRuntimeSnapshot();
   LauncherPage page = LauncherPage.status;
@@ -252,6 +257,7 @@ class LauncherAppController extends ChangeNotifier {
     _pollTimer?.cancel();
     _logTimer?.cancel();
     api.close();
+    pluginMarket.close();
     super.dispose();
   }
 }

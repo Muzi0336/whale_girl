@@ -89,10 +89,13 @@ class _Backdrop extends StatelessWidget {
         : null;
     if (image == null) return ColoredBox(color: colors.bg);
     final fit = switch (config.backdropFit as String) {
+      'fill' => BoxFit.cover,
+      'stretch' => BoxFit.fill,
+      'uniform' => BoxFit.contain,
       'contain' => BoxFit.contain,
       'cover' => BoxFit.cover,
       'none' => BoxFit.none,
-      _ => BoxFit.fill,
+      _ => BoxFit.cover,
     };
     return Stack(
       fit: StackFit.expand,

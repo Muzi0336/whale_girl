@@ -1,8 +1,14 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/config/launcher_ui_config.dart';
+import '../../data/config/settings_schema.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
@@ -17,12 +23,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const List<String> _tabs = <String>['聊天', '看图', '语音', '搜索'];
-  static const List<String> _advancedTabs = <String>[
-    '群聊',
-    '微信',
-    '联网',
-    '服务',
-  ];
 
   final TextEditingController _provider = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
@@ -35,10 +35,17 @@ class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController _requestTimeout = TextEditingController();
   final TextEditingController _adminSpell = TextEditingController();
   final TextEditingController _adminMinutes = TextEditingController();
+  final TextEditingController _accentColor = TextEditingController();
+  final TextEditingController _tintColor = TextEditingController();
+  final TextEditingController _textColor = TextEditingController();
+  final Map<String, TextEditingController> _fieldControllers =
+      <String, TextEditingController>{};
+  final Map<String, dynamic> _fieldValues = <String, dynamic>{};
 
   Map<String, dynamic> _config = <String, dynamic>{};
   Map<String, dynamic> _settings = <String, dynamic>{};
   List<String> _providers = <String>[];
+  LauncherSettingsSchema? _schema;
   LauncherUiConfig _appearance = const LauncherUiConfig();
   int _tab = 0;
   int _advancedTab = -1;
@@ -70,6 +77,12 @@ class _SettingsPageState extends State<SettingsPage> {
     _requestTimeout.dispose();
     _adminSpell.dispose();
     _adminMinutes.dispose();
+    _accentColor.dispose();
+    _tintColor.dispose();
+    _textColor.dispose();
+    for (final controller in _fieldControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -81,6 +94,14 @@ class _SettingsPageState extends State<SettingsPage> {
       });
     }
     try {
+      if (_schema == null) {
+        final raw = await rootBundle.loadString(
+          'assets/config/windows-settings.json',
+        );
+        _schema = LauncherSettingsSchema.fromJson(
+          jsonDecode(raw) as Map<String, dynamic>,
+        );
+      }
       final configResult = await c.api.config();
       final settingsResult = await c.api.settings();
       final config = configResult['config'];
@@ -97,19 +118,24 @@ class _SettingsPageState extends State<SettingsPage> {
       _fill(_provider, _read('provider'));
       _fill(_baseUrl, _read('baseUrl'));
       _fill(_model, _read('model'));
-      _fill(_temperature, _read('temperature'));
-      _fill(_maxTokens, _read('maxTokens', fallback: '700'));
-      _fill(_frequencyPenalty, _read('frequencyPenalty'));
-      _fill(_presencePenalty, _read('presencePenalty'));
+      final provider = _provider.text.trim();
+      _fill(_temperature, _read('$provider.temperature'));
+      _fill(_maxTokens, _read('$provider.maxTokens', fallback: '700'));
+      _fill(_frequencyPenalty, _read('$provider.frequencyPenalty'));
+      _fill(_presencePenalty, _read('$provider.presencePenalty'));
       _fill(
         _requestTimeout,
-        _read('requestTimeoutMs', fallback: '60000'),
+        _read('$provider.timeoutMs', fallback: '60000'),
       );
       _fill(_adminMinutes, _read('admin.minutes', fallback: '30'));
       _thinking = _read('thinking') == 'true';
       final secrets = configResult['secrets'];
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
       _appearance = c.config;
+      _fill(_accentColor, _appearance.accentColor);
+      _fill(_tintColor, _appearance.tintColor);
+      _fill(_textColor, _appearance.textColor);
+      _loadFieldValues();
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -158,34 +184,159 @@ class _SettingsPageState extends State<SettingsPage> {
     return num.tryParse(text);
   }
 
+  void _loadFieldValues() {
+    final schema = _schema;
+    if (schema == null) return;
+    for (final group in schema.groups) {
+      for (final field in group.fields) {
+        if (group.id == 'api.chat') continue;
+        final value = _readField(field);
+        _fieldValues[field.path] = value;
+        if (_isTextLike(field)) {
+          final controller = _controllerFor(field);
+          final text = value == null ? '' : '$value';
+          if (controller.text != text) controller.text = text;
+        }
+      }
+    }
+  }
+
+  bool _isTextLike(SettingsFieldSpec field) => const <String>{
+        'text',
+        'secret',
+        'multiline',
+        'file',
+        'color',
+        'num',
+        'selectnum',
+      }.contains(field.kind);
+
+  Object? _readField(SettingsFieldSpec field) {
+    final path = field.readPath;
+    switch (field.interfaceKind) {
+      case 'settings':
+        return _valueAt(_settings, path);
+      case 'launcher-json':
+        return _valueAt(c.config.toJson(), path);
+      default:
+        final configPath = path.startsWith('config.')
+            ? path.substring('config.'.length)
+            : path;
+        return _valueAt(_config, configPath);
+    }
+  }
+
+  TextEditingController _controllerFor(SettingsFieldSpec field) {
+    return _fieldControllers.putIfAbsent(
+      field.path,
+      () => TextEditingController(),
+    );
+  }
+
+  dynamic _currentFieldValue(SettingsFieldSpec field) {
+    if (_isTextLike(field)) {
+      final text = _controllerFor(field).text.trim();
+      if (field.numeric) return num.tryParse(text);
+      return text;
+    }
+    return _fieldValues[field.path];
+  }
+
+  Future<void> _saveGroup(SettingsGroupSpec group) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final settingsBody = <String, dynamic>{};
+    final patch = <String, dynamic>{};
+    for (final field in group.fields) {
+      final value = _currentFieldValue(field);
+      if (value == null) continue;
+      if (value is String && value.isEmpty && field.kind == 'secret') continue;
+      switch (field.interfaceKind) {
+        case 'settings':
+          settingsBody[field.requestPath] = value;
+        case 'config-patch':
+          final requestPath = field.requestPath.startsWith('patch.')
+              ? field.requestPath.substring('patch.'.length)
+              : field.requestPath;
+          _setPath(patch, requestPath, value);
+        case 'launcher-json':
+          break;
+      }
+    }
+    try {
+      if (settingsBody.isNotEmpty) {
+        await c.api.saveSettings(settingsBody);
+      }
+      if (patch.isNotEmpty) {
+        await c.api.patchConfig(patch);
+      }
+      await _load();
+      if (!mounted) return;
+      setState(() => _status = '${group.title}设置已保存。');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _status = '${group.title}保存失败：$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _setPath(Map<String, dynamic> root, String path, dynamic value) {
+    final parts = path.split('.');
+    Map<String, dynamic> current = root;
+    for (var index = 0; index < parts.length - 1; index++) {
+      final next = current[parts[index]];
+      if (next is Map<String, dynamic>) {
+        current = next;
+      } else {
+        final child = <String, dynamic>{};
+        current[parts[index]] = child;
+        current = child;
+      }
+    }
+    current[parts.last] = value;
+  }
+
   Future<void> _saveChat() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final patch = <String, dynamic>{
+    final body = <String, dynamic>{
       'provider': _provider.text.trim(),
       'baseUrl': _baseUrl.text.trim(),
       'model': _model.text.trim(),
       'thinking': _thinking,
+      'mock': false,
     };
     final key = _apiKey.text.trim();
-    if (key.isNotEmpty) patch['apiKey'] = key;
+    if (key.isNotEmpty) body['apiKey'] = key;
+    final provider = _provider.text.trim();
+    final patch = <String, dynamic>{};
     final values = <String, num?>{
-      'temperature': _number(_temperature),
-      'maxTokens': _number(_maxTokens),
-      'frequencyPenalty': _number(_frequencyPenalty),
-      'presencePenalty': _number(_presencePenalty),
-      'requestTimeoutMs': _number(_requestTimeout),
+      '$provider.temperature': _number(_temperature),
+      '$provider.maxTokens': _number(_maxTokens),
+      '$provider.frequencyPenalty': _number(_frequencyPenalty),
+      '$provider.presencePenalty': _number(_presencePenalty),
+      '$provider.timeoutMs': _number(_requestTimeout),
     };
     for (final entry in values.entries) {
       if (entry.value != null) patch[entry.key] = entry.value;
     }
-    final ok = await c.savePatch(patch, done: 'API 接入设置已保存');
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _status = ok ? 'API 接入设置已保存。' : c.statusText;
-      if (ok) _apiKey.clear();
-    });
+    try {
+      await c.api.saveSettings(body);
+      if (patch.isNotEmpty) await c.api.patchConfig(patch);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = 'API 接入设置已保存。';
+        _apiKey.clear();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = 'API 接入保存失败：$error';
+      });
+    }
   }
 
   Future<void> _testConnection() async {
@@ -208,6 +359,44 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _busy = false;
         _status = '连接测试失败：$error';
+      });
+    }
+  }
+
+  Future<void> _testCurrentService() async {
+    if (_busy) return;
+    if (_tab == 2) {
+      await showAppDialog(
+        context,
+        title: '语音识别测试',
+        body: '语音服务测试需要先保存配置，并提供一段不超过 2 MiB 的 WAV 音频。'
+            '当前 Flutter 页面已接入接口入口，录音和音频选择会在语音发送页统一完成。',
+        confirm: '知道了',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _status = _tab == 1 ? '正在测试视觉模型…' : '正在测试搜索服务…';
+    });
+    try {
+      final result = _tab == 1
+          ? await c.api.testVision(<String, dynamic>{})
+          : await c.api.testService(
+              'deepseek',
+              <String, dynamic>{'provider': 'deepseek'},
+            );
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status =
+            '${result['message'] ?? result['detail'] ?? result['result'] ?? '测试通过。'}';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _status = '测试失败：$error';
       });
     }
   }
@@ -256,9 +445,28 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveAppearance() async {
+    _appearance = _appearance.copyWith(
+      accentColor: _accentColor.text.trim(),
+      tintColor: _tintColor.text.trim(),
+      textColor: _textColor.text.trim(),
+    );
     await c.updateConfig(_appearance, message: '外观设置已保存');
     if (!mounted) return;
     setState(() => _status = '外观设置已保存。');
+  }
+
+  Future<void> _pickBackdrop() async {
+    const typeGroup = XTypeGroup(
+      label: '背景图片',
+      extensions: <String>['png', 'jpg', 'jpeg', 'bmp'],
+    );
+    final file = await openFile(
+      acceptedTypeGroups: const <XTypeGroup>[typeGroup],
+    );
+    if (file == null || !mounted) return;
+    setState(() {
+      _appearance = _appearance.copyWith(backdrop: file.path);
+    });
   }
 
   @override
@@ -306,6 +514,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _apiCard(LauncherColors colors) {
+    final group = _apiGroup(_tab);
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -340,12 +549,28 @@ class _SettingsPageState extends State<SettingsPage> {
                 _busy ? '处理中…' : '保存 API 接入',
                 kind: LauncherButtonKind.primary,
                 icon: Icons.save_outlined,
-                onPressed: _busy ? null : _saveChat,
+                onPressed: _busy
+                    ? null
+                    : _tab == 0
+                        ? _saveChat
+                        : group == null
+                            ? null
+                            : () => _saveGroup(group),
               ),
               LauncherButton(
-                '测试连接',
+                _tab == 1
+                    ? '测试视觉'
+                    : _tab == 2
+                        ? '测试语音'
+                        : _tab == 3
+                            ? '测试搜索'
+                            : '测试连接',
                 icon: Icons.network_check,
-                onPressed: _busy ? null : _testConnection,
+                onPressed: _busy
+                    ? null
+                    : _tab == 0
+                        ? _testConnection
+                        : _testCurrentService,
               ),
             ],
           ),
@@ -452,18 +677,22 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _pendingTab() {
-    return LauncherCard(
-      radius: 10,
-      color: LauncherTheme.of(context).colors.fieldBg,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          const ValueText('页面结构已就位'),
-          const SizedBox(height: 5),
-          Small('${_tabs[_tab]}配置将在下一阶段按 WPF 动态字段逐项迁移。'),
-        ],
-      ),
-    );
+    final group = _apiGroup(_tab);
+    if (group == null) {
+      return const Small('字段表尚未加载。');
+    }
+    return _genericGroup(group);
+  }
+
+  SettingsGroupSpec? _apiGroup(int index) {
+    final id = switch (index) {
+      0 => 'api.chat',
+      1 => 'api.vision',
+      2 => 'api.voice',
+      3 => 'api.search',
+      _ => '',
+    };
+    return _schema?.group(id);
   }
 
   Widget _adminCard(LauncherColors colors) {
@@ -546,6 +775,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _advancedCard(LauncherColors colors) {
+    final groups =
+        _schema?.groupsInSection('advanced') ?? const <SettingsGroupSpec>[];
     return LauncherCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -558,9 +789,9 @@ class _SettingsPageState extends State<SettingsPage> {
             spacing: 8,
             runSpacing: 8,
             children: <Widget>[
-              for (var i = 0; i < _advancedTabs.length; i++)
+              for (var i = 0; i < groups.length; i++)
                 LauncherChip(
-                  label: _advancedTabs[i],
+                  label: groups[i].title,
                   selected: _advancedTab == i,
                   onTap: () => setState(
                     () => _advancedTab = _advancedTab == i ? -1 : i,
@@ -570,18 +801,178 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           if (_advancedTab >= 0) ...<Widget>[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.fieldBg,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: colors.line),
+            if (_advancedTab >= groups.length)
+              const Small('字段表尚未加载。')
+            else ...<Widget>[
+              _genericGroup(groups[_advancedTab]),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: LauncherButton(
+                  '保存${groups[_advancedTab].title}',
+                  icon: Icons.save_outlined,
+                  onPressed:
+                      _busy ? null : () => _saveGroup(groups[_advancedTab]),
+                ),
               ),
-              child: Small(
-                '${_advancedTabs[_advancedTab]}字段表已预留。下一阶段会直接读取 '
-                'linux/rust/resources/windows-settings.json 并按 WPF 顺序生成表单。',
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _genericGroup(SettingsGroupSpec group) {
+    final colors = LauncherTheme.of(context).colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (group.note.isNotEmpty) ...<Widget>[
+          Small(group.note),
+          const SizedBox(height: 10),
+        ],
+        for (final field in group.fields)
+          if (_fieldVisible(group, field)) ...<Widget>[
+            _genericField(field),
+            const SizedBox(height: 10),
+          ],
+        if (group.fields.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.fieldBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: colors.line),
+            ),
+            child: const Small('这一组没有可编辑字段。'),
+          ),
+      ],
+    );
+  }
+
+  bool _fieldVisible(SettingsGroupSpec group, SettingsFieldSpec field) {
+    if (group.id == 'api.voice' &&
+        const <String>{
+          'voice.apiKey',
+          'voice.baseUrl',
+          'voice.model',
+        }.contains(field.path)) {
+      return _stringValue('voice.provider') != 'follow';
+    }
+    return true;
+  }
+
+  String _stringValue(String path) {
+    final draft = _fieldValues[path];
+    if (draft != null) return '$draft';
+    final settings = _valueAt(_settings, path);
+    if (settings != null) return '$settings';
+    return _read(path);
+  }
+
+  Widget _genericField(SettingsFieldSpec field) {
+    final colors = LauncherTheme.of(context).colors;
+    if (field.kind == 'bool') {
+      return FieldRow(
+        label: field.label,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            LauncherCheckbox(
+              value: _fieldValues[field.path] == true,
+              onChanged: (value) {
+                setState(() => _fieldValues[field.path] = value);
+              },
+              label: field.hint.isEmpty ? field.label : field.hint,
+            ),
+          ],
+        ),
+      );
+    }
+    if (field.options.isNotEmpty) {
+      final current = '${_fieldValues[field.path] ?? ''}';
+      final option = field.options.where((item) => item.value == current);
+      final label = option.isEmpty ? current : option.first.label;
+      return FieldRow(
+        label: field.label,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            LauncherCombo(
+              value: label,
+              items: field.options.map((item) => item.label).toList(),
+              onChanged: (selected) {
+                if (selected == null) return;
+                final picked = field.options
+                    .where((item) => item.label == selected)
+                    .firstOrNull;
+                setState(() {
+                  _fieldValues[field.path] = picked?.value ?? selected;
+                });
+              },
+            ),
+            if (field.hint.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 4),
+              Small(field.hint),
+            ],
+          ],
+        ),
+      );
+    }
+    if (field.kind == 'slider') {
+      final min = (field.min ?? 0).toDouble();
+      final max = (field.max ?? 100).toDouble();
+      final raw = _fieldValues[field.path];
+      final value = raw is num ? raw.toDouble().clamp(min, max) : min;
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: <Widget>[
+            SizedBox(width: 118, child: Label(field.label)),
+            Expanded(
+              child: Slider(
+                value: value,
+                min: min,
+                max: max,
+                divisions: max > min ? (max - min).round() : null,
+                activeColor: colors.accent,
+                inactiveColor: colors.surface3,
+                onChanged: (next) {
+                  setState(() {
+                    _fieldValues[field.path] =
+                        field.isInteger ? next.round() : next;
+                  });
+                },
               ),
             ),
+            SizedBox(
+              width: 74,
+              child: Small(
+                '${field.isInteger ? value.round() : value.toStringAsFixed(1)}${field.unit}',
+                textAlign: TextAlign.right,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final controller = _controllerFor(field);
+    return FieldRow(
+      label: field.label,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          LauncherField(
+            controller: controller,
+            hint: field.hint,
+            obscure: field.kind == 'secret',
+            maxLines: field.kind == 'multiline' ? 3 : 1,
+            minLines: field.kind == 'multiline' ? 3 : null,
+            keyboardType: field.numeric ? TextInputType.number : null,
+          ),
+          if (field.unit.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 3),
+            Small(field.unit),
           ],
         ],
       ),
@@ -609,13 +1000,91 @@ class _SettingsPageState extends State<SettingsPage> {
             label: '深色模式（关闭后使用浅色）',
           ),
           const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final hasBackdrop = _appearance.backdrop.isNotEmpty &&
+                  File(_appearance.backdrop).existsSync();
+              final preview = Container(
+                width: 216,
+                height: 116,
+                decoration: BoxDecoration(
+                  color: colors.surface3,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: colors.cardBorder),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: hasBackdrop
+                    ? Image.file(
+                        File(_appearance.backdrop),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Center(
+                            child:
+                                Small('背景图无法读取', textAlign: TextAlign.center)),
+                      )
+                    : const Center(child: Small('未设置背景图')),
+              );
+              final details = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Small(
+                    _appearance.backdrop.isEmpty
+                        ? '支持 PNG、JPG、JPEG、BMP。'
+                        : _appearance.backdrop,
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      LauncherButton(
+                        '选择图片…',
+                        icon: Icons.image_outlined,
+                        onPressed: _busy ? null : _pickBackdrop,
+                      ),
+                      LauncherButton(
+                        '清除背景',
+                        icon: Icons.hide_image_outlined,
+                        onPressed: _appearance.backdrop.isEmpty
+                            ? null
+                            : () => setState(
+                                  () => _appearance = _appearance.copyWith(
+                                    backdrop: '',
+                                  ),
+                                ),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+              if (constraints.maxWidth < 560) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    preview,
+                    const SizedBox(height: 10),
+                    details,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  preview,
+                  const SizedBox(width: 14),
+                  Expanded(child: details),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
           FieldRow(
             label: '背景填充',
             child: LauncherCombo(
               value: switch (_appearance.backdropFit) {
-                'contain' => '等比完整（留边）',
-                'cover' => '等比裁剪（铺满）',
-                _ => '拉伸铺满',
+                'uniform' => '等比完整（留边）',
+                'stretch' => '拉伸铺满',
+                _ => '等比裁剪（铺满）',
               },
               items: const <String>[
                 '等比裁剪（铺满）',
@@ -624,8 +1093,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
               onChanged: (value) {
                 final fit = switch (value) {
-                  '等比裁剪（铺满）' => 'cover',
-                  '等比完整（留边）' => 'contain',
+                  '等比裁剪（铺满）' => 'fill',
+                  '等比完整（留边）' => 'uniform',
                   _ => 'fill',
                 };
                 setState(
@@ -672,6 +1141,25 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+          const SizedBox(height: 4),
+          LauncherCheckbox(
+            value: _appearance.monet,
+            onChanged: (value) => setState(
+              () => _appearance = _appearance.copyWith(monet: value),
+            ),
+            label: '从背景图自动取色（莫奈）',
+          ),
+          LauncherCheckbox(
+            value: _appearance.textHalo,
+            onChanged: (value) => setState(
+              () => _appearance = _appearance.copyWith(textHalo: value),
+            ),
+            label: '文字描边（有背景图时提高可读性）',
+          ),
+          const SizedBox(height: 8),
+          _colorRow('主题色', _accentColor, colors.accent),
+          _colorRow('遮罩色', _tintColor, colors.backdropTint),
+          _colorRow('文字色', _textColor, colors.text),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
@@ -679,6 +1167,42 @@ class _SettingsPageState extends State<SettingsPage> {
               '保存外观',
               icon: Icons.palette_outlined,
               onPressed: _busy ? null : _saveAppearance,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _colorRow(
+    String label,
+    TextEditingController controller,
+    Color fallback,
+  ) {
+    final color = launcherColorFromHex(controller.text, fallback: fallback);
+    return Padding(
+      padding: const EdgeInsets.only(top: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          SizedBox(width: 118, child: Label(label)),
+          Container(
+            width: 38,
+            height: 32,
+            margin: const EdgeInsets.only(right: 8),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(7),
+              border: Border.all(
+                color: LauncherTheme.of(context).colors.cardBorder,
+              ),
+            ),
+          ),
+          Expanded(
+            child: LauncherField(
+              controller: controller,
+              hint: '#RRGGBB',
+              onChanged: (_) => setState(() {}),
             ),
           ),
         ],
