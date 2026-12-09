@@ -13,6 +13,7 @@ const forbiddenUserPath = ['', 'home', 'admin1'].join('/');
 test('Windows 与 Linux 使用平台前缀 tag', () => {
   assert.match(read('.github/workflows/installer.yml'), /tags:\s*\n\s*- 'windows-v\*'/);
   assert.match(read('.github/workflows/linux-installer.yml'), /tags:\s*\n\s*- 'linux-v\*'/);
+  assert.match(read('.github/workflows/linux-installer.yml'), /\bgobject-introspection\b/);
   assert.match(read('.github/workflows/release-all.yml'), /options:\s*\n\s*- all\s*\n\s*- windows\s*\n\s*- linux/);
 });
 
