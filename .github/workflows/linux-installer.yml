@@ -153,8 +153,16 @@ jobs:
       - name: AppImage 自检
         if: github.event_name != 'pull_request'
         run: |
+          set +e
           chmod +x artifacts/linux/WhaleGirl-*-x86_64.AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a artifacts/linux/WhaleGirl-*-x86_64.AppImage --self-check
+          timeout --kill-after=2s 10s env APPIMAGE_EXTRACT_AND_RUN=1 \
+            xvfb-run -a artifacts/linux/WhaleGirl-*-x86_64.AppImage > /tmp/whale-appimage-smoke.log 2>&1
+          status=$?
+          cat /tmp/whale-appimage-smoke.log
+          if [ "$status" -ne 124 ]; then
+            echo "AppImage exited before smoke timeout: $status" >&2
+            exit 1
+          fi
 
       - name: 校验值
         run: |

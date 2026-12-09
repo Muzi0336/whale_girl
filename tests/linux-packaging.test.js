@@ -14,7 +14,7 @@ test('Windows 与 Linux 使用平台前缀 tag', () => {
   assert.match(read('.github/workflows/installer.yml'), /tags:\s*\n\s*- 'windows-v\*'/);
   assert.match(read('.github/workflows/linux-installer.yml'), /tags:\s*\n\s*- 'linux-v\*'/);
   assert.match(read('.github/workflows/linux-installer.yml'), /\bgobject-introspection\b/);
-  assert.match(read('.github/workflows/linux-installer.yml'), /APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a/);
+  assert.match(read('.github/workflows/linux-installer.yml'), /timeout --kill-after=2s 10s env APPIMAGE_EXTRACT_AND_RUN=1/);
   assert.match(read('.github/workflows/release-all.yml'), /options:\s*\n\s*- all\s*\n\s*- windows\s*\n\s*- linux/);
 });
 
