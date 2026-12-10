@@ -2,29 +2,37 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
+import 'package:whale_launcher/data/plugins/official_plugin_records.dart';
 
 void main() {
   test(
     'loads the live WG-plugins v5 catalog',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'whale-plugin-live-',
+        'whale-plugin-live-read-only-',
       );
       final service = PluginMarketService(rootDirectory: directory.path);
       try {
         final entries = await service.catalog(force: true);
         expect(entries, isNotEmpty);
-        expect(entries.every((entry) => entry.level >= 0), isTrue);
-        final smallest = entries.reduce(
-          (left, right) =>
-              left.packageBytes <= right.packageBytes ? left : right,
-        );
-        final bundle = await service.downloadPackage(smallest);
-        expect(bundle.manifest.id, smallest.id);
-        expect(bundle.archiveBytes, isNotEmpty);
-        await service.install(bundle);
-        final installed = await service.listInstalled();
-        expect(installed.map((item) => item.id), contains(smallest.id));
+        expect(entries.length, greaterThanOrEqualTo(20));
+        expect(entries.every((entry) => entry.level >= 0 && entry.level <= 4), isTrue);
+        for (final record in officialPluginRecords) {
+          final entry = entries.where((value) => value.id == record['id']);
+          expect(entry, hasLength(1));
+          expect(entry.single.isOfficial, isTrue);
+        }
+        final withDiscussion = entries.where((entry) => entry.discussionIssue > 0);
+        expect(withDiscussion, isNotEmpty);
+        final documented = entries.where((entry) => entry.readme != null);
+        expect(documented, isNotEmpty);
+        final readmeEntry = documented.first;
+        expect(await service.fetchReadme(readmeEntry), isNotEmpty);
+        if (readmeEntry.images.isNotEmpty) {
+          expect(await service.fetchReadmeImage(
+              readmeEntry, readmeEntry.images.first.path), isNotEmpty);
+        }
+        expect(await service.listInstalled(), isEmpty);
       } finally {
         service.close();
         if (await directory.exists()) await directory.delete(recursive: true);

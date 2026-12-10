@@ -5,6 +5,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../data/plugins/plugin_market_service.dart';
+import '../../app/launcher_theme.dart';
+
+bool isPluginReadmeLinkAllowed(String? href) {
+  final uri = Uri.tryParse(href ?? '');
+  return uri != null &&
+      uri.scheme == 'https' &&
+      uri.hasAuthority &&
+      uri.userInfo.isEmpty &&
+      uri.port == 443;
+}
+
+Future<void> openPluginReadmeLink(String? href) async {
+  if (!isPluginReadmeLinkAllowed(href)) return;
+  if (!await launchUrl(Uri.parse(href!),
+      mode: LaunchMode.externalApplication)) {
+    throw StateError('无法打开浏览器');
+  }
+}
 
 /// 不使用 Image.network：所有图片必须经过目录声明和摘要校验。
 class PluginReadmeView extends StatefulWidget {
@@ -40,6 +58,16 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
 
   Future<Uint8List> _image(String source) async {
     final bytes = await widget.market.fetchReadmeImage(widget.entry, source);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    final descriptor = await ui.ImageDescriptor.encoded(buffer);
+    try {
+      if (descriptor.width > 4096 || descriptor.height > 4096) {
+        throw StateError('图片尺寸超过限制');
+      }
+    } finally {
+      descriptor.dispose();
+      buffer.dispose();
+    }
     final codec = await ui.instantiateImageCodec(bytes);
     try {
       if (codec.frameCount > 300) throw StateError('GIF 帧数超过限制');
@@ -58,18 +86,8 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
   }
 
   Future<void> _openLink(String? href) async {
-    final uri = Uri.tryParse(href ?? '');
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        !uri.hasAuthority ||
-        uri.userInfo.isNotEmpty ||
-        uri.port != 443) {
-      return;
-    }
     try {
-      if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('无法打开浏览器');
-      }
+      await openPluginReadmeLink(href);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -91,7 +109,48 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
           ]);
         }
         if (!snapshot.hasData) return const Text('正在读取图文介绍…');
+        final theme =
+            context.dependOnInheritedWidgetOfExactType<LauncherTheme>();
+        final colors = theme?.colors;
+        final base = TextStyle(
+            fontFamily: theme?.tokens.fontFamily ?? 'Microsoft YaHei UI',
+            fontFamilyFallback: const [
+              'Microsoft YaHei UI',
+              'Segoe UI Symbol',
+              'Segoe UI'
+            ],
+            color: colors?.text2);
+        final style = MarkdownStyleSheet(
+          p: base.copyWith(fontSize: 12, height: 1.6, color: colors?.text2),
+          h1: base.copyWith(
+              fontSize: 24, fontWeight: FontWeight.w600, color: colors?.text),
+          h2: base.copyWith(
+              fontSize: 19, fontWeight: FontWeight.w600, color: colors?.text),
+          h3: base.copyWith(
+              fontSize: 16, fontWeight: FontWeight.w600, color: colors?.text),
+          a: base.copyWith(
+              color: colors?.accent, decoration: TextDecoration.underline),
+          code: base.copyWith(
+              fontFamily: 'Consolas', fontSize: 12, color: colors?.text),
+          codeblockDecoration: BoxDecoration(
+              color: colors?.fieldBg,
+              border: Border.all(color: colors?.line ?? Colors.grey),
+              borderRadius: BorderRadius.circular(6)),
+          codeblockPadding: const EdgeInsets.all(12),
+          strong: base.copyWith(fontWeight: FontWeight.w600),
+          em: base.copyWith(fontStyle: FontStyle.italic),
+          listBullet: base.copyWith(color: colors?.text2, fontSize: 12),
+          tableHead: base.copyWith(
+              color: colors?.text, fontSize: 12, fontWeight: FontWeight.w600),
+          tableBody: base.copyWith(color: colors?.text2, fontSize: 12),
+          tableBorder: TableBorder.all(color: colors?.line ?? Colors.grey),
+          blockSpacing: 10,
+          tableCellsPadding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        );
         return MarkdownBody(
+          styleSheet: style,
+          softLineBreak: true,
           data: utf8.decode(snapshot.data!).replaceFirst('\uFEFF', ''),
           selectable: true,
           onTapLink: (text, href, title) => _openLink(href),

@@ -14,6 +14,8 @@ import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/plugin_settings_form.dart';
 import '../../ui/widgets/plugin_readme_view.dart';
+import '../../ui/widgets/plugin_market_layout.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../../data/plugins/plugin_settings_validation.dart';
 
 class PluginsPage extends StatefulWidget {
@@ -36,7 +38,15 @@ class _PluginsPageState extends State<PluginsPage> {
   PluginCatalogEntry? _detailEntry;
   int _tab = 0;
   int _level = -1;
-  String _sort = '名称';
+  InstalledPlugin? _settingsItem;
+  Map<String, dynamic> _settingsValue = {};
+  final _listScroll = ScrollController();
+  final _detailScroll = ScrollController();
+  final _settingsKey = GlobalKey<_PluginSettingsDialogState>();
+  PersonaCatalogEntry? _detailPersona;
+  String? _documentTitle;
+  String _documentText = '';
+  bool _refreshing = false;
   String? _busyId;
   bool _loading = true;
   bool _disclaimerAccepted = false;
@@ -56,76 +66,69 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void dispose() {
     _search.dispose();
+    _listScroll.dispose();
+    _detailScroll.dispose();
     super.dispose();
   }
 
   Future<void> _refresh({bool forceCatalog = false}) async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _status = '正在刷新市场与已安装插件…';
-      });
-    }
-    final accepted = await _loadDisclaimerAcknowledgement();
-    try {
-      final result = await c.api.get('/api/features');
-      if (!result.ok) throw StateError(result.error ?? '无法读取总开关');
-      final features = result.data['features'];
-      _pluginsEnabled = features is List &&
-          features.any(
-              (f) => f is Map && f['key'] == 'plugins' && f['value'] == true);
-    } catch (_) {
-      _pluginsEnabled = false;
-    }
-    if (!mounted) return;
-    setState(() => _disclaimerAccepted = accepted);
-    final localPersonas = await market.installedPersonas();
-    if (!mounted) return;
-    var catalogError = '';
-    var personas = _personas;
-    var installedError = '';
-    var catalog = _catalog;
-    var installed = _installed;
-    await Future.wait<void>(<Future<void>>[
-      market.personaCatalog().then((value) {
-        personas = value;
-      }).catchError((Object error) {
-        catalogError = '人设目录读取失败：$error';
-      }),
-      market.catalog(force: forceCatalog).then((value) {
-        catalog = value;
-      }).catchError((Object error) {
-        catalogError = '$error';
-      }),
-      market.listInstalled().then((value) {
-        installed = value;
-      }).catchError((Object error) {
-        installedError = '$error';
-      }),
-    ]);
-    if (!mounted) return;
+    if (_refreshing) return;
+    _refreshing = true;
     setState(() {
-      _catalog = catalog;
-      _personas = [
-        ...personas,
-        ...localPersonas
-            .where((local) => !personas.any((e) => e.id == local.id))
-      ];
-      _installed = installed;
-      _disclaimerAccepted = _disclaimerAccepted || accepted;
-      _loading = false;
-      if (catalogError.isNotEmpty && installedError.isNotEmpty) {
-        _status = '市场目录与已安装列表读取失败：$catalogError';
-      } else if (catalogError.isNotEmpty) {
-        _status = '本地插件可用，市场目录读取失败：$catalogError';
-      } else if (installedError.isNotEmpty) {
-        _status = '市场目录已读取，已安装列表读取失败：$installedError';
-      } else {
-        _status =
-            '市场 ${_catalog.length + _personas.length} 个条目 · 已安装 ${_installed.length} 个';
-      }
+      _loading = true;
+      _status = '正在刷新市场与已安装插件…';
     });
-    _loadActivity();
+    final errors = <String>[];
+    Future<void> load<T>(
+        String label, Future<T> task, void Function(T) apply) async {
+      try {
+        final value = await task;
+        if (mounted) setState(() => apply(value));
+      } catch (error) {
+        errors.add('$label：$error');
+      }
+    }
+
+    try {
+      await Future.wait([
+        load('市场目录', market.catalog(force: forceCatalog), (value) {
+          _catalog = value;
+          _loadActivity();
+        }),
+        load('人设目录', market.personaCatalog(force: forceCatalog), (value) {
+          _personas = [
+            ...value,
+            ..._personas
+                .where((local) => !value.any((entry) => entry.id == local.id))
+          ];
+        }),
+        load('本地插件', market.listInstalled(), (value) => _installed = value),
+        load('本地人设', market.installedPersonas(), (value) {
+          _personas = [
+            ..._personas,
+            ...value.where(
+                (local) => !_personas.any((entry) => entry.id == local.id))
+          ];
+        }),
+        load('免责声明', _loadDisclaimerAcknowledgement(),
+            (value) => _disclaimerAccepted = value),
+        load('总开关', c.api.get('/api/features'), (value) {
+          if (!value.ok) throw StateError(value.error ?? '无法读取总开关');
+          final features = value.data['features'];
+          _pluginsEnabled = features is List &&
+              features.any((f) =>
+                  f is Map && f['key'] == 'plugins' && f['value'] == true);
+        }),
+      ]);
+      if (mounted) {
+        setState(() => _status = errors.isEmpty
+            ? ''
+            : '${errors.join('；')}。已有内容仍可使用，点刷新重试。');
+      }
+    } finally {
+      _refreshing = false;
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _loadActivity() async {
@@ -167,17 +170,21 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  static String _count(int? value) {
+    if (value == null) return '—';
+    if (value < 10000) return '$value';
+    return '${(value / 10000).toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')}万';
+  }
+
   Widget _activity(PluginCatalogEntry entry) =>
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        if (entry.discussionIssue > 0)
-          LauncherButton('评论 ${_comments[entry.discussionIssue] ?? '—'}',
-              icon: Icons.chat_bubble_outline,
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        if (entry.discussionIssue > 0) ...[
+          MarketAction('评论 ${_count(_comments[entry.discussionIssue])}',
               onPressed: () => _comment(entry)),
-        LauncherButton(
-            '${_favorites[entry.id]?.favorited == true ? '已收藏' : '收藏'} ${_favorites[entry.id]?.count ?? '—'}',
-            icon: _favorites[entry.id]?.favorited == true
-                ? Icons.favorite
-                : Icons.favorite_border,
+          const SizedBox(width: 6),
+        ],
+        MarketAction(
+            '${_favorites[entry.id]?.favorited == true ? '♥ 已收藏' : '♡ 收藏'} ${_count(_favorites[entry.id]?.count)}',
             onPressed: _savingFavorites.contains(entry.id)
                 ? null
                 : () => _favorite(entry)),
@@ -260,20 +267,6 @@ class _PluginsPageState extends State<PluginsPage> {
         entry.manifest.description,
       ].join(' ').toLowerCase().contains(query);
     }).toList(growable: false);
-    switch (_sort) {
-      case '等级':
-        result.sort((a, b) => a.level.compareTo(b.level));
-      case '最近更新':
-        result.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      case '作者':
-        result.sort(
-          (a, b) => a.author.toLowerCase().compareTo(b.author.toLowerCase()),
-        );
-      default:
-        result.sort(
-          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-        );
-    }
     if (_level < 0) {
       return [
         ...result.where((entry) => entry.isOfficial),
@@ -319,19 +312,15 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Future<void> _showDocument(String name) async {
     try {
-      final file = File(p.join(c.platform.rootDirectory, 'docs', '$name.md'));
-      final text = await file.readAsString();
-      if (!mounted) return;
-      await showDialog<void>(
-          context: context,
-          builder: (dialogContext) => LauncherDialog(
-              width: 760,
-              title: H2(name),
-              actions: [
-                LauncherButton('关闭',
-                    onPressed: () => Navigator.pop(dialogContext)),
-              ],
-              child: SelectableText(text)));
+      final text =
+          await File(p.join(c.platform.rootDirectory, 'docs', '$name.md'))
+              .readAsString();
+      if (mounted) {
+        setState(() {
+          _documentTitle = name;
+          _documentText = text;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _status = '文档读取失败：$error');
     }
@@ -432,7 +421,17 @@ class _PluginsPageState extends State<PluginsPage> {
       await _showDisclaimerGate();
       if (!_disclaimerAccepted) return;
     }
+    if (!_compatible(entry.manifest)) {
+      setState(() => _status = '此版本与你的鲸鲸不兼容');
+      return;
+    }
     final existing = _installedFor(entry.id);
+    if (existing != null &&
+        existing.manifest.author.trim().toLowerCase() !=
+            entry.author.trim().toLowerCase()) {
+      setState(() => _status = '作者不一致，请先卸载');
+      return;
+    }
     if (existing != null &&
         _compareVersions(entry.version, existing.manifest.version) <= 0) {
       if (!mounted) return;
@@ -606,7 +605,12 @@ class _PluginsPageState extends State<PluginsPage> {
       }
       await market.uninstall(item.id);
       await _refresh();
-      if (mounted) setState(() => _status = '已卸载 ${item.manifest.name}。');
+      if (mounted) {
+        setState(() {
+          _status = '已卸载 ${item.manifest.name}。';
+          _detailEntry = null;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _status = '卸载失败：$error');
     } finally {
@@ -617,357 +621,320 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _openSettings(InstalledPlugin item) async {
     try {
       final current = await market.readSettings(item.id);
-      if (!mounted) return;
-      final saved = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => _PluginSettingsDialog(
-              item: item,
-              current: current,
-              save: (settings) => market.saveSettings(item.id, settings)));
-      if (saved != true || !mounted) return;
-      await _refresh();
-      if (mounted) setState(() => _status = '${item.manifest.name} 设置已保存。');
+      if (mounted) {
+        setState(() {
+          _settingsItem = item;
+          _settingsValue = current;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _status = '设置读取失败：$error');
     }
   }
 
-  Future<void> _openDetail(
-    PluginCatalogEntry entry, {
-    InstalledPlugin? installed,
-  }) async {
+  Future<void> _openDetail(PluginCatalogEntry entry,
+      {InstalledPlugin? installed}) async {
+    if (_detailScroll.hasClients) _detailScroll.jumpTo(0);
     setState(() => _detailEntry = entry);
   }
 
+  Widget _secondary(Widget content, {VoidCallback? onBack}) => Padding(
+      padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(
+            alignment: Alignment.centerLeft,
+            child: LauncherButton('← 返回插件市场',
+                onPressed: onBack ??
+                    () => setState(() {
+                          _detailEntry = null;
+                          _detailPersona = null;
+                          _documentTitle = null;
+                        }))),
+        const SizedBox(height: 10),
+        Expanded(
+            child: Scrollbar(
+                controller: _detailScroll,
+                child: SingleChildScrollView(
+                    controller: _detailScroll,
+                    padding: const EdgeInsets.fromLTRB(12, 12, 22, 12),
+                    child: content))),
+      ]));
+
+  Widget _detailTitle(String title, {bool official = false}) => Row(children: [
+        Expanded(child: H1(title, maxLines: 1)),
+        if (official) const OfficialPluginBadge(),
+      ]);
+
+  Widget _metadata(
+          {required String version,
+          required String author,
+          required String updated,
+          required String description,
+          String? current,
+          bool newer = false}) =>
+      Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 12),
+          child: LauncherCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 92),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Small(
+                            '版本：v$version（当前版本：${current == null ? '未安装' : 'v$current'}）${newer ? ' · 可更新' : ''}'),
+                        Small('作者：$author'),
+                        Small('上次更新：${updated.isEmpty ? '暂未提供' : updated}'),
+                        const SizedBox(height: 10),
+                        Small(description),
+                      ]))));
+
   Widget _detailPage(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
-    return PageScroll(
-        child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        PageHeader(title: entry.name, actions: [
-          LauncherButton('返回市场',
-              icon: Icons.arrow_back,
-              onPressed: () => setState(() => _detailEntry = null)),
-        ]),
-        if (entry.isOfficial)
-          const Tooltip(
-              message: '鲸鲸维护的官方插件，不代表梗 Wiki 平台出品。',
-              child: LauncherChip(label: '官方', icon: Icons.verified_outlined)),
-        _LevelBadge(manifest: entry.manifest),
-        const SizedBox(height: 12),
-        _DetailBlock(
-            title: '插件信息',
-            body:
-                '版本：v${entry.version}（当前版本：${installed == null ? '未安装' : 'v${installed.manifest.version}'}）\n'
-                '作者：${entry.author}\n更新时间：${entry.updatedAt.isEmpty ? '未知' : entry.updatedAt}\n'
-                '${entry.manifest.description}'),
-        const SizedBox(height: 12),
-        _activity(entry),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          LauncherButton(
-              installed == null
-                  ? '安装'
-                  : _compareVersions(
-                              entry.version, installed.manifest.version) >
-                          0
-                      ? '更新'
-                      : '已安装',
-              onPressed: _busyId != null ||
-                      !_pluginsEnabled ||
-                      (installed != null &&
-                          _compareVersions(
-                                  entry.version, installed.manifest.version) <=
-                              0)
-                  ? null
-                  : () => _installCatalogEntry(entry)),
-          LauncherButton('设置',
-              onPressed:
-                  installed == null ? null : () => _openSettings(installed)),
-          LauncherButton(
-              installed != null && _effectiveEnabled(installed) ? '停用' : '启用',
-              onPressed: installed == null || _busyId != null
-                  ? null
-                  : () => _effectiveEnabled(installed)
-                      ? _disablePlugin(installed)
-                      : _enablePlugin(installed)),
-          LauncherButton('卸载',
-              danger: true,
-              onPressed: installed == null || _busyId != null
-                  ? null
-                  : () => _uninstallPlugin(installed)),
-        ]),
-        const SizedBox(height: 16),
-        _DetailBlock(title: '清单声明', body: _capabilityText(entry.manifest)),
-        const SizedBox(height: 12),
-        _DetailBlock(
-            title: '兼容版本', body: '鲸鲸 ${entry.manifest.minAppVersion} 及以上'),
-        const SizedBox(height: 16),
-        const H2('README'),
-        if (entry.readme == null)
-          const Small('暂无图文介绍')
-        else
-          PluginReadmeView(
-              key: ValueKey('${entry.id}-${entry.version}'),
-              entry: entry,
-              market: market),
-      ],
-    ));
+    final compatible = _compatible(entry.manifest);
+    final enabled = installed != null && _effectiveEnabled(installed);
+    return _secondary(
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _detailTitle(entry.name,
+          official: installed == null
+              ? entry.isOfficial
+              : market.isOfficialPackage(installed)),
+      _metadata(
+          version: entry.version,
+          author: entry.author,
+          updated: entry.updatedAt,
+          description: entry.manifest.description,
+          current: installed?.manifest.version,
+          newer: installed != null &&
+              _compareVersions(entry.version, installed.manifest.version) > 0),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        _marketPrimary(entry),
+        LauncherButton('设置',
+            onPressed: installed == null ||
+                    !compatible ||
+                    entry.manifest.isTheme ||
+                    _busyId != null
+                ? null
+                : () => _openSettings(installed)),
+        LauncherButton(enabled ? '停用' : '启用',
+            onPressed: installed == null ||
+                    !compatible ||
+                    _busyId != null ||
+                    (!enabled && !_pluginsEnabled)
+                ? null
+                : () => enabled
+                    ? _disablePlugin(installed)
+                    : _enablePlugin(installed)),
+        LauncherButton('卸载',
+            onPressed: installed == null || _busyId != null
+                ? null
+                : () => _uninstallPlugin(installed)),
+      ]),
+      const SizedBox(height: 12),
+      const H2('README'),
+      const SizedBox(height: 2),
+      if (entry.readme == null)
+        const Small('暂无图文介绍')
+      else
+        PluginReadmeView(
+            key: ValueKey('${entry.id}-${entry.version}'),
+            entry: entry,
+            market: market),
+      if (_status.contains('失败'))
+        Padding(padding: const EdgeInsets.only(top: 12), child: Small(_status)),
+    ]));
   }
+
+  Widget _personaDetail(PersonaCatalogEntry entry) => _secondary(
+          Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _detailTitle(entry.name),
+        _metadata(
+            version: entry.version,
+            author: entry.author,
+            updated: '',
+            description: entry.description,
+            current: market.personaInstalled(entry.id) ? entry.version : null),
+        Wrap(spacing: 8, children: [
+          LauncherButton(market.personaInstalled(entry.id) ? '卸载' : '安装',
+              onPressed: _busyId != null ? null : () => _managePersona(entry))
+        ]),
+        const SizedBox(height: 12),
+        const Small('人设预设 · 纯数据，不执行代码。安装后可在人设页应用。'),
+      ]));
 
   Future<void> _openInstalledDetail(InstalledPlugin item) async {
-    for (final entry in _catalog) {
-      if (entry.id == item.id) {
-        await _openDetail(entry, installed: item);
-        return;
-      }
-    }
-
-    final action = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) {
-        return LauncherDialog(
-          width: 620,
-          actions: <Widget>[
-            LauncherButton(
-              '关闭',
-              onPressed: () => Navigator.pop(dialogContext),
-            ),
-            LauncherButton(
-              '设置',
-              icon: Icons.tune,
-              onPressed: () => Navigator.pop(dialogContext, 'settings'),
-            ),
-            LauncherButton(
-              _effectiveEnabled(item) ? '停用' : '启用',
-              kind: _effectiveEnabled(item)
-                  ? LauncherButtonKind.ghost
-                  : LauncherButtonKind.primary,
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                _effectiveEnabled(item) ? 'disable' : 'enable',
-              ),
-            ),
-            LauncherButton(
-              '卸载',
-              danger: true,
-              onPressed: () => Navigator.pop(dialogContext, 'uninstall'),
-            ),
-          ],
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Expanded(child: H1(item.manifest.name)),
-                    _LevelBadge(manifest: item.manifest),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Small(
-                  '${item.id} · v${item.manifest.version} · ${item.manifest.author}',
-                ),
-                const SizedBox(height: 4),
-                Small(_effectiveEnabled(item) ? '当前已启用' : '当前已停用'),
-                const SizedBox(height: 14),
-                Small(
-                  item.manifest.description.isEmpty
-                      ? '作者未提供简介。'
-                      : item.manifest.description,
-                ),
-                const SizedBox(height: 14),
-                _DetailBlock(
-                  title: '清单声明',
-                  body: _capabilityText(item.manifest),
-                ),
-                const SizedBox(height: 14),
-              ]),
-        );
-      },
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case 'settings':
-        await _openSettings(item);
-      case 'enable':
-        await _enablePlugin(item);
-      case 'disable':
-        await _disablePlugin(item);
-      case 'uninstall':
-        await _uninstallPlugin(item);
-    }
-  }
-
-  String _capabilityText(PluginManifest manifest) {
-    final lines = <String>[
-      '扩展点：${manifest.provides.isEmpty ? '无' : manifest.provides.keys.join('、')}',
-      '宿主调用：${manifest.calls.isEmpty ? '无' : manifest.calls.join('、')}',
-      '数据访问：${manifest.dataAccess.isEmpty ? '无' : manifest.dataAccess.join('、')}',
-    ];
-    if (manifest.level == 4) {
-      lines.add('完整系统权限：是（Node 运行时不是沙箱）');
-    }
-    return lines.join('\n');
+    final entry = _catalog.where((entry) => entry.id == item.id).firstOrNull;
+    await _openDetail(
+        entry ??
+            PluginCatalogEntry(
+                manifest: item.manifest,
+                manifestSha256: item.bundle.manifestSha256,
+                packagePath: '',
+                downloadUrl: '',
+                packageSha256: item.bundle.packageSha256,
+                packageBytes: item.bundle.archiveBytes.length,
+                updatedAt: '',
+                readme: null,
+                discussionIssue: 0),
+        installed: item);
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
-    if (_detailEntry != null) return _detailPage(_detailEntry!);
-    return Stack(children: [
-      PageScroll(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            PageHeader(
-              title: '插件市场',
-              actions: <Widget>[
-                PopupMenuButton<String>(
-                  tooltip: '文档（必看）',
-                  onSelected: _showDocument,
-                  itemBuilder: (_) => [
-                    for (final name in _documents)
-                      PopupMenuItem(value: name, child: Text(name))
-                  ],
-                  child: const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+    final secondary = _settingsItem != null ||
+        _detailEntry != null ||
+        _detailPersona != null ||
+        _documentTitle != null;
+    return Stack(fit: StackFit.expand, children: [
+      Offstage(
+          offstage: secondary,
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 24, 28, 20),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    PageHeader(title: '插件市场', actions: [
+                      LauncherButton('刷新',
+                          onPressed: _loading
+                              ? null
+                              : () => _refresh(forceCatalog: true)),
+                      LauncherButton('从本地安装…',
+                          onPressed:
+                              _busyId == null ? _pickLocalPackage : null),
+                      PopupMenuButton<String>(
+                          tooltip: '文档（必看）',
+                          onSelected: _showDocument,
+                          itemBuilder: (_) => [
+                                for (final name in _documents)
+                                  PopupMenuItem(value: name, child: Text(name))
+                              ],
+                          child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              child: Text('文档（必看） ▾'))),
+                    ]),
+                    const SizedBox(height: 6),
+                    LayoutBuilder(builder: (context, box) {
+                      final tabs = Wrap(spacing: 8, runSpacing: 8, children: [
+                        LauncherButton('发现',
+                            kind: _tab == 0
+                                ? LauncherButtonKind.primary
+                                : LauncherButtonKind.ghost,
+                            minWidth: 80,
+                            onPressed: () => setState(() => _tab = 0)),
+                        LauncherButton('已安装',
+                            kind: _tab == 1
+                                ? LauncherButtonKind.primary
+                                : LauncherButtonKind.ghost,
+                            minWidth: 80,
+                            onPressed: () => setState(() => _tab = 1)),
+                        LauncherButton(
+                            _pluginsEnabled ? '关闭插件、人设与主题' : '启用插件、人设与主题',
+                            onPressed: _busyId == null ? _togglePlugins : null),
+                      ]);
+                      if (box.maxWidth < 740) {
+                        return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              tabs,
+                              const SizedBox(height: 8),
+                              _searchField(colors)
+                            ]);
+                      }
+                      return Row(children: [
+                        Expanded(child: tabs),
+                        const SizedBox(width: 10),
+                        SizedBox(width: 228, child: _searchField(colors))
+                      ]);
+                    }),
+                    const SizedBox(height: 8),
+                    Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text('文档（必看）'),
-                          Icon(Icons.arrow_drop_down, size: 16)
-                        ],
-                      )),
-                ),
-                LauncherButton(
-                  '从本地安装…',
-                  icon: Icons.archive_outlined,
-                  onPressed: _busyId == null ? _pickLocalPackage : null,
-                ),
-                LauncherButton(
-                  '刷新',
-                  icon: Icons.refresh,
-                  onPressed:
-                      _loading ? null : () => _refresh(forceCatalog: true),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: <Widget>[
-                LauncherButton(
-                  '发现',
-                  kind: _tab == 0
-                      ? LauncherButtonKind.primary
-                      : LauncherButtonKind.ghost,
-                  minWidth: 80,
-                  onPressed: () => setState(() => _tab = 0),
-                ),
-                LauncherButton(
-                  '已安装',
-                  kind: _tab == 1
-                      ? LauncherButtonKind.primary
-                      : LauncherButtonKind.ghost,
-                  minWidth: 80,
-                  onPressed: () => setState(() => _tab = 1),
-                ),
-                LauncherButton(
-                  _pluginsEnabled ? '关闭插件、人设与主题' : '启用插件、人设与主题',
-                  icon: Icons.tune_rounded,
-                  onPressed: _busyId == null ? _togglePlugins : null,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ResponsiveColumns(
-              breakpoint: 720,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Expanded(
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      const Padding(
-                        padding: EdgeInsets.only(right: 4),
-                        child: Label('分类'),
-                      ),
-                      for (var index = -1; index <= 4; index++)
-                        LauncherChip(
-                          label: index < 0 ? '全部' : 'LV.$index',
-                          selected: _level == index,
-                          onTap: () => setState(() => _level = index),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 11,
-                            vertical: 5,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                SizedBox(
-                    width: 126,
-                    child: LauncherCombo(
-                      value: _sort,
-                      items: const <String>['名称', '等级', '作者', '最近更新'],
-                      onChanged: (value) {
-                        if (value != null) setState(() => _sort = value);
-                      },
-                    )),
-                const SizedBox(width: 8),
-                SizedBox(width: 228, child: _searchField(colors)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (!_disclaimerAccepted) ...<Widget>[
-              _disclaimerBanner(colors),
-              const SizedBox(height: 10),
-            ],
-            Row(
-              children: <Widget>[
-                Expanded(child: Small(_status)),
-                if (_loading || _busyId != null) ...<Widget>[
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.5,
-                      color: colors.accent,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_loading && _catalog.isEmpty && _installed.isEmpty)
-              const SizedBox(
-                height: 220,
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
-            else if (_tab == 0)
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (_visibleCatalog.isNotEmpty || _personas.isEmpty)
-                  _catalogGrid(),
-                if (_level <= 0) _personaCards(installedOnly: false),
-              ])
-            else
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                _installedGrid(colors),
-                if (_level <= 0) _personaCards(installedOnly: true),
-              ]),
-          ],
-        ),
-      ),
-      if (!_disclaimerAccepted) ...[
+                          const Padding(
+                              padding: EdgeInsets.only(right: 4),
+                              child: Label('分类')),
+                          for (var level = -1; level <= 4; level++)
+                            LauncherButton(level < 0 ? '全部' : 'LV.$level',
+                                kind: _level == level
+                                    ? LauncherButtonKind.primary
+                                    : LauncherButtonKind.ghost,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 6),
+                                onPressed: () =>
+                                    setState(() => _level = level)),
+                        ]),
+                    if (_status.isNotEmpty || _loading || _busyId != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 8),
+                        child: Row(children: [
+                          Expanded(child: Small(_status)),
+                          if (_loading || _busyId != null)
+                            const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 1.5))
+                        ])),
+                    Expanded(
+                        child: Scrollbar(
+                            controller: _listScroll,
+                            child: SingleChildScrollView(
+                                controller: _listScroll,
+                                child: _tab == 0
+                                    ? _catalogGrid()
+                                    : _installedGrid(colors)))),
+                  ]))),
+      if (_settingsItem != null)
+        Positioned.fill(
+            child: _secondary(
+                _PluginSettingsDialog(
+                    key: _settingsKey,
+                    item: _settingsItem!,
+                    current: _settingsValue,
+                    save: (settings) =>
+                        market.saveSettings(_settingsItem!.id, settings),
+                    onClose: () => setState(() => _settingsItem = null),
+                    onSaved: () => setState(() {
+                          _status = '设置已保存';
+                          _settingsItem = null;
+                        })), onBack: () {
+          if (_settingsKey.currentState?._busy != true) {
+            setState(() => _settingsItem = null);
+          }
+        })),
+      if (_settingsItem == null && _documentTitle != null)
+        Positioned.fill(
+            child: _secondary(Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+              H1(_documentTitle!),
+              const SizedBox(height: 12),
+              MarkdownBody(
+                  data: _documentText,
+                  selectable: true,
+                  imageBuilder: (uri, title, alt) => Small(alt ?? '图片'),
+                  onTapLink: (text, href, title) async {
+                    try {
+                      await openPluginReadmeLink(href);
+                    } catch (_) {
+                      if (mounted) setState(() => _status = '链接打开失败');
+                    }
+                  }),
+            ]))),
+      if (_settingsItem == null &&
+          _documentTitle == null &&
+          _detailEntry != null)
+        Positioned.fill(child: _detailPage(_detailEntry!)),
+      if (_settingsItem == null &&
+          _documentTitle == null &&
+          _detailEntry == null &&
+          _detailPersona != null)
+        Positioned.fill(child: _personaDetail(_detailPersona!)),
+      if (!_disclaimerAccepted && _documentTitle == null) ...[
         const Positioned.fill(
             child: ModalBarrier(dismissible: false, color: Color(0x99000000))),
         Positioned.fill(
@@ -1025,61 +992,6 @@ class _PluginsPageState extends State<PluginsPage> {
     );
   }
 
-  Widget _disclaimerBanner(LauncherColors colors) {
-    return LauncherCard(
-      color: colors.surface3,
-      borderColor: colors.warn.withValues(alpha: 0.45),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.warning_amber_rounded, size: 19, color: colors.warn),
-          const SizedBox(width: 9),
-          const Expanded(
-            child: Small(
-              '安装前请阅读插件免责声明。第三方插件可能读取聊天、访问文件或执行系统命令。',
-            ),
-          ),
-          const SizedBox(width: 10),
-          LauncherButton(
-            '阅读并确认',
-            onPressed: _showDisclaimerGate,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _personaCards({required bool installedOnly}) {
-    final query = _search.text.trim().toLowerCase();
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final entry in _personas)
-        if ((!installedOnly || market.personaInstalled(entry.id)) &&
-            '${entry.name} ${entry.author} ${entry.description}'
-                .toLowerCase()
-                .contains(query))
-          Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: LauncherCard(
-                  child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Expanded(child: H2(entry.name)),
-                    const LauncherChip(label: 'LV.0 · 人设')
-                  ]),
-                  const SizedBox(height: 6),
-                  Small('${entry.author} · v${entry.version}'),
-                  const SizedBox(height: 6),
-                  Small(entry.description),
-                  const SizedBox(height: 10),
-                  LauncherButton(
-                      market.personaInstalled(entry.id) ? '卸载人设' : '安装人设',
-                      onPressed:
-                          _busyId != null ? null : () => _managePersona(entry)),
-                ],
-              ))),
-    ]);
-  }
-
   Future<void> _managePersona(PersonaCatalogEntry entry) async {
     if (!_disclaimerAccepted) return;
     setState(() => _busyId = entry.id);
@@ -1103,98 +1015,115 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _catalogGrid() {
-    final visible = _visibleCatalog;
-    if (visible.isEmpty) {
+    final entries = _visibleCatalog;
+    final personas = _visiblePersonas(false);
+    if (entries.isEmpty && personas.isEmpty) {
       return _emptyState(
-        icon: Icons.storefront_outlined,
-        title: _catalog.isEmpty ? '市场目录为空' : '没有符合条件的插件',
-        body:
-            _catalog.isEmpty ? '检查网络后点刷新重新读取 index-v5.json。' : '调整搜索内容或分类后再试。',
-      );
+          icon: Icons.storefront_outlined,
+          title: _loading ? '正在读取市场目录…' : '没有符合条件的插件',
+          body: _loading ? '正在加载目录。' : '调整搜索内容或分类后再试。');
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 920
-            ? 3
-            : constraints.maxWidth >= 620
-                ? 2
-                : 1;
-        const gap = 10.0;
-        final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: <Widget>[
-            for (final entry in visible)
-              SizedBox(
-                width: width,
-                child: _CatalogCard(
-                  entry: entry,
-                  installed: _installedFor(entry.id),
-                  busy: _busyId == entry.id,
-                  activity: _activity(entry),
-                  onInstall: () => _installCatalogEntry(entry),
-                  onTap: () => _openDetail(
-                    entry,
-                    installed: _installedFor(entry.id),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
+    return PluginMarketGrid(children: [
+      for (final entry in entries)
+        PluginMarketCard(
+            key: ValueKey('market-${entry.id}'),
+            name: entry.name,
+            author: entry.author,
+            version: entry.version,
+            description: entry.manifest.description,
+            official: entry.isOfficial,
+            badge: _LevelBadge(manifest: entry.manifest),
+            activity: _activity(entry),
+            onOpen: () => _openDetail(entry),
+            primary: _marketPrimary(entry)),
+      for (final entry in personas) _personaCard(entry),
+    ]);
+  }
+
+  bool _compatible(PluginManifest manifest) =>
+      _compareVersions(c.version, manifest.minAppVersion) >= 0;
+  Widget _marketPrimary(PluginCatalogEntry entry) {
+    final installed = _installedFor(entry.id);
+    if (_busyId == entry.id) {
+      return const SizedBox(
+          width: 13,
+          height: 13,
+          child: CircularProgressIndicator(strokeWidth: 1.5));
+    }
+    if (!_compatible(entry.manifest)) return const Small('此版本与你的鲸鲸不兼容');
+    if (installed != null &&
+        installed.manifest.author.trim().toLowerCase() !=
+            entry.author.trim().toLowerCase()) {
+      return const Small('作者不一致，请先卸载');
+    }
+    if (installed != null &&
+        _compareVersions(entry.version, installed.manifest.version) <= 0) {
+      return const Small('已安装');
+    }
+    return MarketAction(installed == null ? '安装' : '更新',
+        primary: true,
+        onPressed: !_pluginsEnabled || _busyId != null
+            ? null
+            : () => _installCatalogEntry(entry));
+  }
+
+  List<PersonaCatalogEntry> _visiblePersonas(bool installedOnly) {
+    if (_level > 0) return [];
+    final query = _search.text.trim().toLowerCase();
+    return _personas
+        .where((entry) =>
+            (!installedOnly || market.personaInstalled(entry.id)) &&
+            '${entry.name} ${entry.author} ${entry.description}'
+                .toLowerCase()
+                .contains(query))
+        .toList();
+  }
+
+  Widget _personaCard(PersonaCatalogEntry entry) => PluginMarketCard(
+      name: entry.name,
+      author: entry.author,
+      version: entry.version,
+      description: entry.description,
+      badge: const Tooltip(message: '人设预设 · 纯数据，不执行代码', child: Small('纯数据')),
+      onOpen: () => setState(() => _detailPersona = entry),
+      primary: _tab == 1 || market.personaInstalled(entry.id)
+          ? const Small('已安装')
+          : MarketAction('安装',
+              primary: true,
+              onPressed: !_pluginsEnabled || _busyId != null
+                  ? null
+                  : () => _managePersona(entry)));
+  Widget? _installedActivity(String id) {
+    final entry = _catalog.where((entry) => entry.id == id).firstOrNull;
+    return entry == null ? null : _activity(entry);
   }
 
   Widget _installedGrid(LauncherColors colors) {
-    final visible = _visibleInstalled;
-    if (visible.isEmpty) {
+    final entries = _visibleInstalled;
+    final personas = _visiblePersonas(true);
+    if (entries.isEmpty && personas.isEmpty) {
       return _emptyState(
-        icon: Icons.extension_off_outlined,
-        title: '还没有安装插件',
-        body: '从市场安装后会在这里显示版本、权限和启停状态。',
-      );
+          icon: Icons.extension_off_outlined,
+          title: '还没有安装插件',
+          body: '从市场安装后会在这里显示。');
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 920
-            ? 3
-            : constraints.maxWidth >= 620
-                ? 2
-                : 1;
-        const gap = 10.0;
-        final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: <Widget>[
-            for (final item in visible)
-              SizedBox(
-                width: width,
-                child: _InstalledCard(
-                  item: item,
-                  enabled: _effectiveEnabled(item),
-                  busy: _busyId == item.id,
-                  onOpen: () {
-                    final entry = _catalog
-                        .where((candidate) => candidate.id == item.id)
-                        .firstOrNull;
-                    if (entry != null) {
-                      _openDetail(entry, installed: item);
-                    } else {
-                      _openInstalledDetail(item);
-                    }
-                  },
-                  onToggle: () => _effectiveEnabled(item)
-                      ? _disablePlugin(item)
-                      : _enablePlugin(item),
-                  onSettings: () => _openSettings(item),
-                ),
-              ),
-          ],
-        );
-      },
-    );
+    return PluginMarketGrid(children: [
+      for (final item in entries)
+        PluginMarketCard(
+            key: ValueKey('installed-${item.id}'),
+            name: item.manifest.name,
+            author: item.manifest.author,
+            version: item.manifest.version,
+            description: item.manifest.description,
+            badge: _LevelBadge(manifest: item.manifest),
+            official: market.isOfficialPackage(item),
+            activity: _installedActivity(item.id),
+            primary: Small(item.manifest.isTheme
+                ? (_effectiveEnabled(item) ? '已启用' : '已停用')
+                : '已安装'),
+            onOpen: () => _openInstalledDetail(item)),
+      for (final entry in personas) _personaCard(entry),
+    ]);
   }
 
   Widget _emptyState({
@@ -1226,256 +1155,6 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 }
 
-class _CatalogCard extends StatelessWidget {
-  const _CatalogCard({
-    required this.entry,
-    required this.installed,
-    required this.busy,
-    required this.onTap,
-    required this.activity,
-    required this.onInstall,
-  });
-
-  final Widget activity;
-  final VoidCallback onInstall;
-  final PluginCatalogEntry entry;
-  final InstalledPlugin? installed;
-  final bool busy;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    final upToDate =
-        installed != null && entry.version == installed!.manifest.version;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: busy ? null : onTap,
-        borderRadius: BorderRadius.circular(LauncherTokens.radiusCard),
-        child: LauncherCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  _PluginIcon(level: entry.level),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        ValueText(entry.name, bold: true),
-                        if (entry.isOfficial)
-                          const Tooltip(
-                              message: '鲸鲸维护的官方插件，不代表梗 Wiki 平台出品。',
-                              child: LauncherChip(
-                                  label: '官方', icon: Icons.verified_outlined)),
-                        const SizedBox(height: 2),
-                        Small('${entry.author} · v${entry.version}',
-                            maxLines: 1),
-                      ],
-                    ),
-                  ),
-                  _LevelBadge(manifest: entry.manifest),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Small(
-                entry.manifest.description.isEmpty
-                    ? '作者未提供简介。'
-                    : entry.manifest.description,
-                maxLines: 3,
-              ),
-              const SizedBox(height: 12),
-              activity,
-              const SizedBox(height: 6),
-              Row(
-                children: <Widget>[
-                  Icon(
-                    upToDate
-                        ? Icons.check_circle_outline
-                        : Icons.person_outline,
-                    size: 14,
-                    color: upToDate ? colors.ok : colors.muted,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Small(
-                      upToDate ? '已安装' : entry.author,
-                      maxLines: 1,
-                    ),
-                  ),
-                  if (!upToDate && !busy)
-                    LauncherButton(installed == null ? '安装' : '更新',
-                        onPressed: onInstall),
-                  if (busy)
-                    SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: colors.accent,
-                      ),
-                    )
-                  else
-                    Icon(Icons.chevron_right, size: 17, color: colors.dim),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _InstalledCard extends StatelessWidget {
-  const _InstalledCard({
-    required this.item,
-    required this.enabled,
-    required this.busy,
-    required this.onOpen,
-    required this.onToggle,
-    required this.onSettings,
-  });
-
-  final InstalledPlugin item;
-  final bool enabled;
-  final bool busy;
-  final VoidCallback onOpen;
-  final VoidCallback onToggle;
-  final VoidCallback onSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    return LauncherCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          InkWell(
-            onTap: busy ? null : onOpen,
-            borderRadius: BorderRadius.circular(9),
-            child: Row(
-              children: <Widget>[
-                _PluginIcon(level: item.manifest.level),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      ValueText(item.manifest.name),
-                      const SizedBox(height: 2),
-                      Small(
-                        '${item.id} · v${item.manifest.version}',
-                        maxLines: 1,
-                      ),
-                    ],
-                  ),
-                ),
-                _LevelBadge(manifest: item.manifest),
-              ],
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: <Widget>[
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: enabled ? colors.ok : colors.idle,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Small(enabled ? '已启用' : '已停用'),
-              const Spacer(),
-              LauncherButton(
-                '设置',
-                kind: LauncherButtonKind.top,
-                onPressed: busy ? null : onSettings,
-              ),
-              const SizedBox(width: 4),
-              LauncherButton(
-                enabled ? '停用' : '启用',
-                kind: enabled
-                    ? LauncherButtonKind.top
-                    : LauncherButtonKind.primary,
-                onPressed: busy ? null : onToggle,
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PluginIcon extends StatelessWidget {
-  const _PluginIcon({required this.level});
-
-  final int level;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    final icon = switch (level) {
-      0 => Icons.palette_outlined,
-      1 || 2 => Icons.extension_outlined,
-      3 => Icons.forum_outlined,
-      4 => Icons.terminal_rounded,
-      _ => Icons.extension_outlined,
-    };
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        color: level >= 3 ? colors.accentDim : colors.surface3,
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Icon(icon, size: 19, color: colors.accent),
-    );
-  }
-}
-
-class _DetailBlock extends StatelessWidget {
-  const _DetailBlock({required this.title, required this.body});
-
-  final String title;
-  final String body;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.fieldBg,
-        border: Border.all(color: colors.line),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Label(title),
-          const SizedBox(height: 6),
-          SelectableText(
-            body,
-            style: TextStyle(
-              color: colors.text2,
-              fontSize: LauncherTokens.body,
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 extension<T> on Iterable<T> {
   T? get firstOrNull {
     final iterator = this.iterator;
@@ -1485,10 +1164,16 @@ extension<T> on Iterable<T> {
 
 class _PluginSettingsDialog extends StatefulWidget {
   const _PluginSettingsDialog(
-      {required this.item, required this.current, required this.save});
+      {super.key,
+      required this.item,
+      required this.current,
+      required this.save,
+      required this.onClose,
+      required this.onSaved});
   final InstalledPlugin item;
   final Map<String, dynamic> current;
   final Future<void> Function(Map<String, dynamic>) save;
+  final VoidCallback onClose, onSaved;
   @override
   State<_PluginSettingsDialog> createState() => _PluginSettingsDialogState();
 }
@@ -1533,7 +1218,7 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
       final schema = widget.item.manifest.settingsSchema;
       if (schema != null) validatePluginSettings(schema, value);
       await widget.save(value);
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) widget.onSaved();
     } catch (error) {
       if (mounted) setState(() => _error = '保存失败：$error');
     } finally {
@@ -1542,69 +1227,70 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
-      canPop: !_busy,
-      child: LauncherDialog(
-          title: H2('${widget.item.manifest.name} · 设置'),
-          actions: [
-            LauncherButton('取消',
-                onPressed: _busy ? null : () => Navigator.pop(context, false)),
-            LauncherButton(_busy ? '正在保存…' : '保存设置',
-                kind: LauncherButtonKind.primary,
-                onPressed: _busy ? null : _save),
-          ],
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Small('保存设置只更新 settings 快照，不会重新选择或扩大权限集合。'),
-                const SizedBox(height: 12),
-                if (widget.item.manifest.settingsSchema != null) ...[
-                  LauncherButton(_raw ? '返回表单' : '编辑原始 JSON',
-                      onPressed: _busy
-                          ? null
-                          : () {
-                              try {
-                                final value = jsonDecode(_editor.text);
-                                if (value is! Map<String, dynamic>) {
-                                  throw const FormatException('设置必须是 JSON 对象');
-                                }
-                                if (_raw) {
-                                  validatePluginSettings(
-                                      widget.item.manifest.settingsSchema!,
-                                      value);
-                                }
-                                setState(() {
-                                  _raw = !_raw;
-                                  _error = null;
-                                });
-                              } catch (error) {
-                                setState(() => _error = '$error');
-                              }
-                            }),
-                  const SizedBox(height: 8),
-                ],
-                if (!_raw && widget.item.manifest.settingsSchema != null)
-                  PluginSettingsForm(
-                      schema: widget.item.manifest.settingsSchema!,
-                      value: jsonDecode(_editor.text) as Map<String, dynamic>,
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        H1('${widget.item.manifest.name} · 设置'),
+        const SizedBox(height: 12),
+        _settingsBody(context),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, children: [
+          LauncherButton(_busy ? '正在保存…' : '保存设置',
+              kind: LauncherButtonKind.primary,
+              onPressed: _busy ? null : _save),
+          LauncherButton('取消', onPressed: _busy ? null : widget.onClose)
+        ]),
+      ]);
+  Widget _settingsBody(BuildContext context) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Small('保存设置只更新 settings 快照，不会重新选择或扩大权限集合。'),
+            const SizedBox(height: 12),
+            if (widget.item.manifest.settingsSchema != null) ...[
+              LauncherButton(_raw ? '返回表单' : '编辑原始 JSON',
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          try {
+                            final value = jsonDecode(_editor.text);
+                            if (value is! Map<String, dynamic>) {
+                              throw const FormatException('设置必须是 JSON 对象');
+                            }
+                            if (_raw) {
+                              validatePluginSettings(
+                                  widget.item.manifest.settingsSchema!, value);
+                            }
+                            setState(() {
+                              _raw = !_raw;
+                              _error = null;
+                            });
+                          } catch (error) {
+                            setState(() => _error = '$error');
+                          }
+                        }),
+              const SizedBox(height: 8),
+            ],
+            if (!_raw && widget.item.manifest.settingsSchema != null)
+              PluginSettingsForm(
+                  schema: widget.item.manifest.settingsSchema!,
+                  value: jsonDecode(_editor.text) as Map<String, dynamic>,
+                  enabled: !_busy,
+                  onChanged: (value) => _editor.text =
+                      const JsonEncoder.withIndent('  ').convert(value))
+            else
+              SizedBox(
+                  height: 240,
+                  child: TextField(
+                      controller: _editor,
                       enabled: !_busy,
-                      onChanged: (value) => _editor.text =
-                          const JsonEncoder.withIndent('  ').convert(value))
-                else
-                  SizedBox(
-                      height: 240,
-                      child: TextField(
-                          controller: _editor,
-                          enabled: !_busy,
-                          maxLines: null,
-                          expands: true,
-                          decoration: const InputDecoration(hintText: '{}'))),
-                if (_error != null) ...[
-                  const SizedBox(height: 8),
-                  Small(_error!, color: LauncherTheme.of(context).colors.bad)
-                ],
-              ])));
+                      maxLines: null,
+                      expands: true,
+                      decoration: const InputDecoration(hintText: '{}'))),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Small(_error!, color: LauncherTheme.of(context).colors.bad)
+            ],
+          ]);
 }
 
 class _LevelBadge extends StatelessWidget {

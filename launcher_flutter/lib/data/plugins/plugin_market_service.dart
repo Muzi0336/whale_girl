@@ -487,8 +487,16 @@ class PluginMarketService {
   final String rootDirectory;
   final String catalogUrl;
   final http.Client _client;
+  final Map<String, Future<Uint8List>> _displayRequests = {};
   String? _pluginsRoot;
   bool _pluginsRootResolved = false;
+  Future<void>? _pluginsRootFuture;
+  Future<List<PluginCatalogEntry>>? _catalogFuture;
+  Future<List<PersonaCatalogEntry>>? _personaCatalogFuture;
+  List<PluginCatalogEntry>? _catalogMemory;
+  DateTime? _catalogMemoryAt;
+  List<PersonaCatalogEntry>? _personaCatalogMemory;
+  DateTime? _personaCatalogMemoryAt;
 
   String get preferredPluginsRoot => p.join(rootDirectory, 'data', 'plugins');
 
@@ -498,7 +506,14 @@ class PluginMarketService {
   static const favoritesUrl =
       'https://whalegirl-market-favorites.chrisgao0312.workers.dev/api/favorites';
 
-  Future<String> _favoriteKey() async {
+  Future<String>? _favoriteKeyFuture;
+  Future<String> _favoriteKey() =>
+      _favoriteKeyFuture ??= _readFavoriteKey().catchError((Object error) {
+        _favoriteKeyFuture = null;
+        throw error;
+      });
+
+  Future<String> _readFavoriteKey() async {
     await _ensurePluginsRoot();
     final file = File(p.join(pluginsRoot, 'market-favorites.key'));
     if (FileSystemEntity.isLinkSync(file.path)) {
@@ -598,6 +613,7 @@ class PluginMarketService {
     final bytes = await _download(
       'https://api.github.com/repos/Muzi0336/WG-plugins/issues?state=open&per_page=100',
       1024 * 1024,
+      allowApi: true,
     ).timeout(const Duration(seconds: 8));
     final issues = jsonDecode(utf8.decode(bytes)) as List;
     return {
@@ -610,16 +626,47 @@ class PluginMarketService {
     };
   }
 
-  Future<List<PersonaCatalogEntry>> personaCatalog() async {
-    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
-    final bytes =
-        await _download('${root}index-personas.json', pluginCatalogLimit);
-    final value = jsonDecode(utf8.decode(bytes));
-    if (value is! List) throw const PluginMarketException('人设目录必须是数组');
-    return value
-        .map(PersonaCatalogEntry.parse)
-        .whereType<PersonaCatalogEntry>()
-        .toList();
+  bool isOfficialPackage(InstalledPlugin item) {
+    return officialPluginRecords.any((record) =>
+        record['id'] == item.id &&
+        record['version'] == item.manifest.version &&
+        record['packageSha256'] == _sha256(item.bundle.archiveBytes) &&
+        record['manifestSha256'] == _sha256(item.bundle.manifestBytes) &&
+        record['entrySha256'] == _sha256(item.bundle.entryBytes));
+  }
+
+  Future<List<PersonaCatalogEntry>> personaCatalog({bool force = false}) async {
+    final cached = _personaCatalogMemory;
+    if (!force &&
+        cached != null &&
+        _personaCatalogMemoryAt != null &&
+        DateTime.now().difference(_personaCatalogMemoryAt!) <
+            const Duration(minutes: 15)) {
+      return cached;
+    }
+    final pending = _personaCatalogFuture;
+    if (pending != null) return pending;
+    final future = () async {
+      final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+      final bytes =
+          await _download('${root}index-personas.json', pluginCatalogLimit);
+      final value = jsonDecode(utf8.decode(bytes));
+      if (value is! List) throw const PluginMarketException('人设目录必须是数组');
+      final entries = List<PersonaCatalogEntry>.unmodifiable(value
+          .map(PersonaCatalogEntry.parse)
+          .whereType<PersonaCatalogEntry>());
+      _personaCatalogMemory = entries;
+      _personaCatalogMemoryAt = DateTime.now();
+      return entries;
+    }();
+    _personaCatalogFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_personaCatalogFuture, future)) {
+        _personaCatalogFuture = null;
+      }
+    }
   }
 
   bool personaInstalled(String id) =>
@@ -799,14 +846,40 @@ class PluginMarketService {
   }
 
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async {
+    final cached = _catalogMemory;
+    if (!force &&
+        cached != null &&
+        _catalogMemoryAt != null &&
+        DateTime.now().difference(_catalogMemoryAt!) <
+            const Duration(minutes: 15)) {
+      return cached;
+    }
+    final pending = _catalogFuture;
+    if (pending != null) return pending;
+    final future = _loadCatalog(force: force);
+    _catalogFuture = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_catalogFuture, future)) _catalogFuture = null;
+    }
+  }
+
+  Future<List<PluginCatalogEntry>> _loadCatalog({required bool force}) async {
     await _ensurePluginsRoot();
     if (!force) {
       final cached = await _readCatalogCache();
-      if (cached != null) return cached;
+      if (cached != null) {
+        _catalogMemory = cached;
+        _catalogMemoryAt = DateTime.now();
+        return cached;
+      }
     }
     final bytes = await _download(catalogUrl, pluginCatalogLimit);
     final entries = parseCatalog(bytes);
     await _atomicWrite(File(_catalogCachePath), bytes);
+    _catalogMemory = entries;
+    _catalogMemoryAt = DateTime.now();
     return entries;
   }
 
@@ -827,11 +900,6 @@ class PluginMarketService {
       if (entry == null || !seen.add(entry.id)) continue;
       result.add(entry);
     }
-    result.sort((a, b) {
-      final byLevel = a.level.compareTo(b.level);
-      if (byLevel != 0) return byLevel;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
     return List<PluginCatalogEntry>.unmodifiable(result);
   }
 
@@ -1358,27 +1426,55 @@ class PluginMarketService {
     final assets = entry.images.where((asset) => asset.path == path);
     if (assets.isEmpty) throw const PluginMarketException('图片未在展示元数据中声明');
     final asset = assets.first;
-    final bytes = await _download('$root$path', 2 * 1024 * 1024);
-    if (bytes.length != asset.bytes || _sha256(bytes) != asset.sha256) {
-      throw const PluginMarketException('图片与目录声明不一致');
-    }
+    return _fetchDisplayAsset(root, asset, 2 * 1024 * 1024, 'image');
+  }
+
+  Future<Uint8List> fetchReadme(PluginCatalogEntry entry,
+      {int limit = pluginSettingsLimit}) async {
+    final asset = entry.readme;
+    if (asset == null) throw const PluginMarketException('该插件没有展示用 README。');
+    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+    final bytes = await _fetchDisplayAsset(root, asset, limit, 'md');
+    utf8.decode(bytes);
     return bytes;
   }
 
-  Future<Uint8List> fetchReadme(
-    PluginCatalogEntry entry, {
-    int limit = pluginSettingsLimit,
-  }) async {
-    final readme = entry.readme;
-    if (readme == null) {
-      throw const PluginMarketException('该插件没有展示用 README。');
+  Future<Uint8List> _fetchDisplayAsset(String root, PluginDisplayAsset asset,
+      int limit, String extension) async {
+    if (!_isSha256Hex(asset.sha256) ||
+        asset.bytes <= 0 ||
+        asset.bytes > limit) {
+      throw const PluginMarketException('展示资源声明超过大小限制或摘要无效');
     }
-    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
-    final bytes = await _download('$root${readme.path}', limit);
-    if (bytes.length != readme.bytes || _sha256(bytes) != readme.sha256) {
-      throw const PluginMarketException('README 与市场目录声明不一致。');
+    final key = '${asset.sha256}.$extension';
+    final existing = _displayRequests[key];
+    if (existing != null) return existing;
+    final request = () async {
+      await _ensurePluginsRoot();
+      final cache = File(p.join(pluginsRoot, 'readme-cache', key));
+      bool valid(Uint8List bytes) =>
+          bytes.length == asset.bytes && _sha256(bytes) == asset.sha256;
+      if (await cache.exists() &&
+          await cache.length() <= limit &&
+          !FileSystemEntity.isLinkSync(cache.path)) {
+        final bytes = await cache.readAsBytes();
+        if (valid(bytes)) return bytes;
+      }
+      final bytes = await _download('$root${asset.path}', limit);
+      if (!valid(bytes)) throw const PluginMarketException('展示资源与市场目录声明不一致');
+      try {
+        await cache.parent.create(recursive: true);
+        await _atomicWrite(cache, bytes);
+      } catch (_) {/* 缓存失败不影响已通过校验的资源。 */}
+      return bytes;
+    }();
+    _displayRequests[key] = request;
+    try {
+      return await request;
+    } catch (_) {
+      _displayRequests.remove(key);
+      rethrow;
     }
-    return bytes;
   }
 
   void close() => _client.close();
@@ -1399,45 +1495,72 @@ class PluginMarketService {
     }
   }
 
-  Future<Uint8List> _download(String url, int limit) async {
-    final candidates = _downloadCandidates(url);
-    var lastError = '';
-    for (final candidate in candidates) {
+  Future<Uint8List> _download(String url, int limit, {bool allowApi = false}) async {
+    final parsed = Uri.tryParse(url);
+    final candidates = (allowApi && parsed?.host == 'api.github.com'
+            ? <String>[url]
+            : _downloadCandidates(url))
+        .where((value) {
+      final uri = Uri.parse(value);
+      return uri.scheme == 'https' &&
+          _allowedDownloadHost(uri.host, allowApi: allowApi);
+    }).toList();
+    if (candidates.isEmpty) throw const PluginMarketException('没有可用的下载地址。');
+    final complete = Completer<Uint8List>();
+    var remaining = candidates.length;
+    Object? lastError;
+    Future<void> attempt(String candidate) async {
       try {
-        final uri = Uri.parse(candidate);
-        if (uri.scheme != 'https' || !_allowedDownloadHost(uri.host)) {
-          continue;
-        }
-        final request = http.Request('GET', uri)
+        final request = http.Request('GET', Uri.parse(candidate))
+          ..followRedirects = false
           ..headers['User-Agent'] = 'WhaleGirl-Flutter-Launcher/0.1'
           ..headers['Accept'] = '*/*';
         final response =
-            await _client.send(request).timeout(const Duration(seconds: 18));
+            await _client.send(request).timeout(const Duration(seconds: 8));
         if (response.statusCode != 200) {
-          lastError = 'HTTP ${response.statusCode}';
-          continue;
+          await response.stream
+              .drain<void>()
+              .timeout(const Duration(seconds: 2));
+          throw PluginMarketException('HTTP ${response.statusCode}');
         }
-        final contentLength = response.contentLength;
-        if (contentLength != null && contentLength > limit) {
+        final declared = response.contentLength;
+        if (declared != null && declared > limit) {
+          await response.stream.listen(null).cancel();
           throw const PluginMarketException('下载内容超过大小限制。');
         }
         final builder = BytesBuilder(copy: false);
-        await for (final chunk in response.stream.timeout(
-          const Duration(seconds: 20),
-        )) {
+        await for (final chunk
+            in response.stream.timeout(const Duration(seconds: 8))) {
+          if (complete.isCompleted) return;
           if (builder.length + chunk.length > limit) {
             throw const PluginMarketException('下载内容超过大小限制。');
           }
           builder.add(chunk);
         }
-        return builder.takeBytes();
+        if (!complete.isCompleted) complete.complete(builder.takeBytes());
       } catch (error) {
-        lastError = '$error';
+        lastError = error;
+      } finally {
+        remaining--;
+        if (remaining == 0 && !complete.isCompleted) {
+          complete.completeError(PluginMarketException('下载失败：$lastError'));
+        }
       }
     }
-    throw PluginMarketException(
-      lastError.isEmpty ? '没有可用的下载地址。' : '下载失败：$lastError',
-    );
+
+    // 原站快速返回时不产生镜像请求；原站慢时不再逐站串行等待。
+    final mirrorTimer = Timer(const Duration(milliseconds: 250), () {
+      if (complete.isCompleted) return;
+      for (final candidate in candidates.skip(1)) {
+        unawaited(attempt(candidate));
+      }
+    });
+    unawaited(attempt(candidates.first));
+    try {
+      return await complete.future.timeout(const Duration(seconds: 20));
+    } finally {
+      mirrorTimer.cancel();
+    }
   }
 
   List<String> _downloadCandidates(String url) {
@@ -1464,17 +1587,30 @@ class PluginMarketService {
     return candidates.toSet().toList(growable: false);
   }
 
-  bool _allowedDownloadHost(String host) => const <String>{
+  bool _allowedDownloadHost(String host, {bool allowApi = false}) =>
+      const <String>{
         'raw.githubusercontent.com',
-        'api.github.com',
         'github.com',
         'objects.githubusercontent.com',
         'cdn.jsdelivr.net',
         'gh-proxy.com',
         'ghfast.top',
-      }.contains(host);
+      }.contains(host) || (allowApi && host == 'api.github.com');
 
   Future<void> _ensurePluginsRoot() async {
+    if (_pluginsRootResolved) return;
+    final pending = _pluginsRootFuture;
+    if (pending != null) return pending;
+    final future = _resolvePluginsRoot();
+    _pluginsRootFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_pluginsRootFuture, future)) _pluginsRootFuture = null;
+    }
+  }
+
+  Future<void> _resolvePluginsRoot() async {
     if (_pluginsRootResolved) return;
     final preferred = p.join(rootDirectory, 'data', 'plugins');
     try {
