@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
@@ -25,9 +26,16 @@ class _MomentsPageState extends State<MomentsPage> {
   final _dailyField = TextEditingController();
   final _keyword = TextEditingController();
   final _publisher = TextEditingController();
+  final _manualPublisher = TextEditingController();
+  final _comment = TextEditingController();
+  final _replyTo = TextEditingController();
   List<Map<String, dynamic>> _posts = const <Map<String, dynamic>>[];
   bool _reading = false;
   String? _readError;
+  bool _autoLike = false;
+  int _autoReadHours = 0;
+  String _autoStatus = '正在读取自动策略…';
+  String _action = 'like';
 
   LauncherAppController get c => widget.controller;
 
@@ -35,6 +43,8 @@ class _MomentsPageState extends State<MomentsPage> {
   void initState() {
     super.initState();
     _loadSettings();
+    _loadAutoSettings();
+    _loadLatest();
   }
 
   @override
@@ -43,6 +53,9 @@ class _MomentsPageState extends State<MomentsPage> {
     _dailyField.dispose();
     _keyword.dispose();
     _publisher.dispose();
+    _manualPublisher.dispose();
+    _comment.dispose();
+    _replyTo.dispose();
     super.dispose();
   }
 
@@ -64,6 +77,62 @@ class _MomentsPageState extends State<MomentsPage> {
       });
     } catch (error) {
       if (mounted) setState(() => _readError = '读取发表设置失败：$error');
+    }
+  }
+
+  Future<void> _loadAutoSettings() async {
+    try {
+      final result = await c.api.get('/api/moments/settings');
+      if (!result.ok) {
+        throw LauncherApiException(result.error ?? '读取自动策略失败');
+      }
+      final data = result.data['settings'] is Map<String, dynamic>
+          ? result.data['settings'] as Map<String, dynamic>
+          : result.data;
+      if (!mounted) return;
+      setState(() {
+        _autoLike = data['autoLike'] == true;
+        _autoReadHours = (data['autoReadEveryHours'] as num?)?.toInt() ?? 0;
+        _autoStatus = _autoLike
+            ? '自动点赞已开，每天最多 ${data['autoLikeMaxPerDay'] ?? 0} 条。'
+            : '自动点赞已关。';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _autoStatus = '读取自动策略失败：$error');
+    }
+  }
+
+  Future<void> _saveAutoSettings() async {
+    try {
+      final result = await c.api.post('/api/moments/settings', {
+        'moments.autoLike': _autoLike,
+        'moments.autoReadEveryHours': _autoReadHours,
+      });
+      if (!result.ok) {
+        throw LauncherApiException(result.error ?? '保存自动策略失败');
+      }
+      if (mounted) setState(() => _autoStatus = '自动策略已保存。');
+    } catch (error) {
+      if (mounted) setState(() => _autoStatus = '保存失败：$error');
+    }
+  }
+
+  Future<void> _loadLatest() async {
+    try {
+      final result = await c.api.get('/api/moments/latest');
+      if (!result.ok) return;
+      final snapshot = result.data['snapshot'];
+      if (snapshot is! Map<String, dynamic>) return;
+      final raw = snapshot['items'] ?? snapshot['posts'];
+      if (raw is! List || !mounted) return;
+      setState(() {
+        _posts = raw
+            .whereType<Map<String, dynamic>>()
+            .map(Map<String, dynamic>.from)
+            .toList(growable: false);
+      });
+    } catch (_) {
+      // The latest snapshot is optional; explicit reads still surface errors.
     }
   }
 
@@ -128,24 +197,7 @@ class _MomentsPageState extends State<MomentsPage> {
       if (!request.ok) throw LauncherApiException(request.error ?? '读取请求失败');
       final id = request.data['id'];
       if (id == null) throw const LauncherApiException('读取请求未返回任务 ID');
-      Map<String, dynamic>? snapshot;
-      for (var attempt = 0; attempt < 240; attempt++) {
-        if (!mounted) return;
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        final result = await c.api
-            .get('/api/moments/result?id=${Uri.encodeComponent('$id')}');
-        if (!result.ok) throw LauncherApiException(result.error ?? '读取失败');
-        if (const ['error', 'failed', 'cancelled']
-            .contains(result.data['status'])) {
-          throw LauncherApiException('${result.data['error']}');
-        }
-        if (result.data['status'] == 'done' || result.data['snapshot'] is Map) {
-          snapshot =
-              result.data['snapshot'] as Map<String, dynamic>? ?? result.data;
-          break;
-        }
-      }
-      if (snapshot == null) throw const LauncherApiException('读取超时，请确认桥接在线');
+      final snapshot = await _waitMomentResult('$id');
       final raw = snapshot['posts'] ?? snapshot['items'];
       if (!mounted) return;
       setState(() {
@@ -165,6 +217,99 @@ class _MomentsPageState extends State<MomentsPage> {
       });
     }
   }
+
+  Future<Map<String, dynamic>> _waitMomentResult(String id) async {
+    for (var attempt = 0; attempt < 240; attempt++) {
+      if (!mounted) throw const LauncherApiException('页面已关闭');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final result =
+          await c.api.get('/api/moments/result?id=${Uri.encodeComponent(id)}');
+      if (!result.ok) throw LauncherApiException(result.error ?? '读取失败');
+      if (const ['error', 'failed', 'cancelled']
+          .contains(result.data['status'])) {
+        throw LauncherApiException('${result.data['error']}');
+      }
+      if (result.data['status'] == 'done' || result.data['snapshot'] is Map) {
+        return result.data['snapshot'] as Map<String, dynamic>? ?? result.data;
+      }
+    }
+    throw const LauncherApiException('操作超时，请确认桥接在线');
+  }
+
+  Future<void> _interact() async {
+    if (_reading) return;
+    final publisher = _manualPublisher.text.trim();
+    final keyword = _keyword.text.trim();
+    if (publisher.isEmpty || keyword.isEmpty) {
+      setState(() => _readError = '执行互动需要同时填写发布者准确昵称和正文关键词。');
+      return;
+    }
+    setState(() {
+      _reading = true;
+      _readError = null;
+    });
+    try {
+      final request = await c.api.post('/api/moments/action', {
+        'action': _action,
+        'publisher': publisher,
+        'keyword': keyword,
+        'content': _comment.text,
+        'replyTo': _replyTo.text.trim(),
+      });
+      if (!request.ok) {
+        throw LauncherApiException(request.error ?? '互动请求失败');
+      }
+      final id = request.data['id'];
+      if (id == null) throw const LauncherApiException('互动请求未返回任务 ID');
+      final state = await _waitMomentResult('$id');
+      if (state['status'] != 'done') {
+        throw LauncherApiException('${state['error'] ?? '互动状态未确认'}');
+      }
+      if (mounted) {
+        setState(() => _readError = '互动已执行；请在微信里确认结果，不要重复操作。');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _readError = '$error');
+    } finally {
+      if (mounted) setState(() => _reading = false);
+    }
+  }
+
+  Future<void> _copyDraft() async {
+    if (_comment.text.trim().isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: _comment.text));
+    if (mounted) {
+      setState(() => _readError = '文案已复制，请在微信朋友圈中粘贴并手动发表。');
+    }
+  }
+
+  static String _autoReadLabel(int hours) => switch (hours) {
+        4 => '每 4 小时',
+        6 => '每 6 小时',
+        12 => '每 12 小时',
+        _ => '关闭',
+      };
+
+  static int _autoReadHoursFromLabel(String label) => switch (label) {
+        '每 4 小时' => 4,
+        '每 6 小时' => 6,
+        '每 12 小时' => 12,
+        _ => 0,
+      };
+
+  static String _actionLabel(String value) => switch (value) {
+        'unlike' => '取消点赞',
+        'comment' => '评论',
+        'reply' => '回复评论',
+        _ => '点赞',
+      };
+
+  static String _actionValue(String label) => switch (label) {
+        '取消点赞' => 'unlike',
+        '评论' => 'comment',
+        '回复评论' => 'reply',
+        _ => 'like',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -303,7 +448,116 @@ class _MomentsPageState extends State<MomentsPage> {
                         ),
                         const SizedBox(height: 6),
                         const Small('本页不保存历史；离开页面即清空输入。读取结果会留一份最快缓存给主人回答。'),
+                        const SizedBox(height: 14),
+                        Divider(color: colors.line, height: 1),
+                        const SizedBox(height: 12),
+                        LauncherCheckbox(
+                          value: _autoLike,
+                          label: '自动点赞（模型判断）',
+                          onChanged: (value) {
+                            setState(() => _autoLike = value);
+                            _saveAutoSettings();
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        const Small('广告、求助、讣告、负面情绪和纯图片动态会跳过。'),
+                        const SizedBox(height: 10),
+                        Row(children: <Widget>[
+                          const Small('自动读取'),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 132,
+                            child: LauncherCombo(
+                              value: _autoReadLabel(_autoReadHours),
+                              items: const <String>[
+                                '关闭',
+                                '每 4 小时',
+                                '每 6 小时',
+                                '每 12 小时',
+                              ],
+                              onChanged: (value) {
+                                setState(() {
+                                  _autoReadHours = _autoReadHoursFromLabel(
+                                    value ?? '关闭',
+                                  );
+                                });
+                                _saveAutoSettings();
+                              },
+                            ),
+                          ),
+                        ]),
+                        const SizedBox(height: 6),
+                        Small(_autoStatus),
                       ]),
+                ),
+                const SizedBox(height: 12),
+                LauncherCard(
+                  child: LauncherExpander(
+                    title: '手动互动',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        const Small(
+                          '用上方的正文关键词和下方发布者准确昵称定位动态。操作会切到微信前台。',
+                        ),
+                        const SizedBox(height: 12),
+                        ResponsiveColumns(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Expanded(
+                              child: LauncherField(
+                                label: '发布者准确昵称',
+                                controller: _manualPublisher,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 150,
+                              child: LauncherCombo(
+                                value: _actionLabel(_action),
+                                items: const <String>[
+                                  '点赞',
+                                  '取消点赞',
+                                  '评论',
+                                  '回复评论',
+                                ],
+                                onChanged: (value) => setState(
+                                  () => _action = _actionValue(value ?? '点赞'),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        LauncherField(
+                          label: '评论内容 / 发布文案草稿',
+                          controller: _comment,
+                          minLines: 2,
+                          maxLines: 5,
+                        ),
+                        const SizedBox(height: 12),
+                        LauncherField(
+                          label: '被回复者昵称（仅回复评论）',
+                          controller: _replyTo,
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
+                          LauncherButton(
+                            '执行所选互动',
+                            onPressed: _reading ? null : _interact,
+                          ),
+                          LauncherButton(
+                            '复制文案',
+                            onPressed: _copyDraft,
+                          ),
+                        ]),
+                        const SizedBox(height: 8),
+                        const Small(
+                          '互动只代表界面操作已执行，未核验微信服务器结果；显示“未确认”时不要重复操作。',
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 if (_readError != null || _posts.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 12),

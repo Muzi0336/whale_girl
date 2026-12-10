@@ -138,6 +138,48 @@ class LauncherPlatform {
     return info;
   }
 
+  Future<Map<String, dynamic>> runAutoMemoryUpgrade() async {
+    final script = p.join(rootDirectory, 'scripts', 'migrate-memory.js');
+    if (!File(script).existsSync()) {
+      throw StateError('安装目录缺少记忆转换工具，请重新安装完整版本。');
+    }
+    final process = await Process.start(
+      nodeRuntime,
+      <String>[
+        script,
+        '--auto-upgrade',
+        '--json',
+        '--data',
+        dataDirectory,
+      ],
+      workingDirectory: rootDirectory,
+      runInShell: false,
+    );
+    final output = process.stdout.transform(utf8.decoder).join();
+    final errors = process.stderr.transform(utf8.decoder).join();
+    final code = await process.exitCode.timeout(
+      const Duration(minutes: 10),
+      onTimeout: () {
+        process.kill();
+        throw TimeoutException('记忆转换超过 10 分钟，已终止，请检查备份后重试。');
+      },
+    );
+    final stderrText = await errors;
+    if (code != 0) {
+      throw StateError(
+        stderrText.trim().isEmpty
+            ? '记忆转换工具失败，请检查数据目录权限和备份。'
+            : '记忆转换工具失败：${stderrText.trim()}',
+      );
+    }
+    final raw = (await output).trim();
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('记忆转换工具返回无效结果。');
+    }
+    return decoded;
+  }
+
   Future<LauncherProcessInfo> startBridge() async {
     if (isMacOS) {
       throw StateError('macOS 暂无成熟的微信桥接实现，未伪造可用状态。');

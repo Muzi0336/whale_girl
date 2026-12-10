@@ -81,25 +81,34 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   }
 
   @override
-  Widget build(BuildContext context) => error == null
-      ? widget.child
-      : Column(
+  Widget build(BuildContext context) {
+    if (error == null) return widget.child;
+    final banner = Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(spacing: 8, runSpacing: 6, children: [
+        Small('尚未保存：$error', color: LauncherTheme.of(context).colors.bad),
+        LauncherButton('重试保存', onPressed: () {
+          flush();
+        }),
+      ]),
+    );
+    return LayoutBuilder(builder: (context, constraints) {
+      if (!constraints.hasBoundedHeight) {
+        return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            widget.child,
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 8, runSpacing: 6, children: [
-                Small('尚未保存：$error',
-                    color: LauncherTheme.of(context).colors.bad),
-                LauncherButton('重试保存', onPressed: () {
-                  flush();
-                }),
-              ]),
-            ),
-          ],
+          children: <Widget>[widget.child, banner],
         );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Expanded(child: widget.child),
+          banner,
+        ],
+      );
+    });
+  }
 }
 
 class ResponsiveColumns extends StatelessWidget {
@@ -426,12 +435,17 @@ class LauncherButton extends StatelessWidget {
                   const SizedBox(width: 6),
                 ],
                 if (showLabel)
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: LauncherTokens.control,
-                      fontWeight: FontWeight.w600,
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: fg,
+                        fontSize: LauncherTokens.control,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
               ],

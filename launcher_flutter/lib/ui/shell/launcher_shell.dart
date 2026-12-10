@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../data/theme/launcher_executable_theme.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
 import '../pages/diagnostics_page.dart';
@@ -18,6 +19,7 @@ import '../pages/status_page.dart';
 import '../pages/stickers_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
+import '../widgets/launcher_theme_surface.dart';
 
 class LauncherShell extends StatefulWidget {
   const LauncherShell({super.key, required this.controller});
@@ -66,16 +68,28 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
 
   LauncherAppController get controller => widget.controller;
   final Map<LauncherPage, Widget> _pages = {};
+  String _themePageKey = '';
 
   @override
   Widget build(BuildContext context) {
+    final nextThemePageKey = '${controller.activeThemePluginId}:'
+        '${controller.activeTheme?.visualDigest() ?? ''}:'
+        '${controller.activeExecutableTheme?.surfaces.length ?? 0}';
+    if (_themePageKey != nextThemePageKey) {
+      _themePageKey = nextThemePageKey;
+      _pages.clear();
+    }
     _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     final colors = LauncherTheme.of(context).colors;
     return Scaffold(
       backgroundColor: colors.bg,
       body: Stack(
         children: <Widget>[
-          const Positioned.fill(child: _Backdrop()),
+          Positioned.fill(
+            child: LauncherThemeBackdrop(
+              executableTheme: controller.activeExecutableTheme,
+            ),
+          ),
           Column(
             children: <Widget>[
               _TopBar(controller: controller),
@@ -118,31 +132,66 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     );
   }
 
-  Widget _pageFor(LauncherPage page) => switch (page) {
-        LauncherPage.status => StatusPage(controller: controller),
-        LauncherPage.persona => PersonaPage(controller: controller),
-        LauncherPage.stickers => StickersPage(controller: controller),
-        LauncherPage.voice => VoicePage(controller: controller),
-        LauncherPage.moments => MomentsPage(controller: controller),
-        LauncherPage.reminders => RemindersPage(controller: controller),
-        LauncherPage.bridge => BridgePage(controller: controller),
-        LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
-        LauncherPage.plugins => PluginsPage(controller: controller),
-        LauncherPage.settings => SettingsPage(controller: controller),
-      };
+  Widget _pageFor(LauncherPage page) {
+    final builtIn = switch (page) {
+      LauncherPage.status => StatusPage(controller: controller),
+      LauncherPage.persona => PersonaPage(controller: controller),
+      LauncherPage.stickers => StickersPage(controller: controller),
+      LauncherPage.voice => VoicePage(controller: controller),
+      LauncherPage.moments => MomentsPage(controller: controller),
+      LauncherPage.reminders => RemindersPage(controller: controller),
+      LauncherPage.bridge => BridgePage(controller: controller),
+      LauncherPage.diagnostics => DiagnosticsPage(controller: controller),
+      LauncherPage.plugins => PluginsPage(controller: controller),
+      LauncherPage.settings => SettingsPage(controller: controller),
+    };
+    final executable = controller.activeExecutableTheme;
+    final surface = executable?.surfaceFor(page.name);
+    if (executable == null || surface == null) return builtIn;
+    final themed = LauncherThemeSurfaceHost(
+      key: ValueKey('theme:${executable.package.id}:${page.name}'),
+      theme: executable,
+      surface: surface,
+      page: page.name,
+      onNavigate: (name) {
+        for (final target in LauncherPage.values) {
+          if (target.name == name) {
+            controller.selectPage(target);
+            return;
+          }
+        }
+      },
+    );
+    if (surface.mode == 'overlay') {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[builtIn, themed],
+      );
+    }
+    return themed;
+  }
 }
 
-class _Backdrop extends StatelessWidget {
-  const _Backdrop();
+class LauncherThemeBackdrop extends StatelessWidget {
+  const LauncherThemeBackdrop({
+    super.key,
+    required this.executableTheme,
+    this.imageProviderForPath,
+  });
+
+  final LauncherExecutableTheme? executableTheme;
+  final ImageProvider<Object> Function(String path)? imageProviderForPath;
 
   @override
   Widget build(BuildContext context) {
     final theme = LauncherTheme.of(context);
     final config = theme.config;
     final colors = theme.colors;
-    final path = config.backdrop as String;
+    final executable = executableTheme;
+    final path = executable?.backgroundPath ?? config.backdrop as String;
     final image = path.isNotEmpty && File(path).existsSync()
-        ? FileImage(File(path)) as ImageProvider<Object>
+        ? (imageProviderForPath?.call(path) ??
+            FileImage(File(path)) as ImageProvider<Object>)
         : null;
     if (image == null) return ColoredBox(color: colors.bg);
     final fit = switch (config.backdropFit as String) {
@@ -154,17 +203,31 @@ class _Backdrop extends StatelessWidget {
       'none' => BoxFit.none,
       _ => BoxFit.cover,
     };
+    final themedFit = switch (executable?.package.backgroundFit) {
+      'fill' => BoxFit.cover,
+      'stretch' => BoxFit.fill,
+      'uniform' || 'contain' => BoxFit.contain,
+      'none' => BoxFit.none,
+      'cover' || null || '' => fit,
+      _ => fit,
+    };
+    final themeOpacity = executable?.package.backgroundOpacity ?? 1.0;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        Transform.scale(
-          scale: 1.06,
-          child: ImageFiltered(
-            imageFilter: ImageFilter.blur(
-              sigmaX: (config.backdropBlur as num).toDouble(),
-              sigmaY: (config.backdropBlur as num).toDouble(),
+        Opacity(
+          opacity: themeOpacity,
+          child: Transform.scale(
+            scale: 1.06,
+            child: ImageFiltered(
+              imageFilter: ImageFilter.blur(
+                sigmaX: (config.backdropBlur as num).toDouble() +
+                    (executable?.package.backgroundBlur ?? 0),
+                sigmaY: (config.backdropBlur as num).toDouble() +
+                    (executable?.package.backgroundBlur ?? 0),
+              ),
+              child: Image(image: image, fit: themedFit),
             ),
-            child: Image(image: image, fit: fit),
           ),
         ),
         ColoredBox(color: colors.backdropTint),
@@ -504,28 +567,40 @@ class _Sidebar extends StatelessWidget {
     final width = compact
         ? LauncherTokens.compactSidebarWidth
         : LauncherTokens.sidebarWidth;
-    final groupLabels = <String>{
-      for (final page in LauncherPage.values) page.group,
-    }.toList();
+    const groups = <String>['工作台', '连接', '系统'];
     return Container(
       width: width,
       color: colors.bgNav,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const SizedBox(height: 7),
+          const SizedBox(height: 16),
           Expanded(
             child: SingleChildScrollView(
-              padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 13),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  if (!compact)
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(6, 6, 6, 8),
-                      child: Small('工作台'),
-                    ),
-                  for (final group in groupLabels) ...<Widget>[
+                  for (final group in groups) ...<Widget>[
+                    if (!compact)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                            9, group == '工作台' ? 0 : 17, 6, 7),
+                        child: Text(
+                          group,
+                          style: TextStyle(
+                            color: colors.dim,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: .35,
+                          ),
+                        ),
+                      )
+                    else if (group != '工作台')
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        child: Container(height: 1, color: colors.line),
+                      ),
                     for (final page
                         in LauncherPage.values.where((p) => p.group == group))
                       _NavItem(
@@ -534,42 +609,43 @@ class _Sidebar extends StatelessWidget {
                         compact: compact,
                         onTap: () => controller.selectPage(page),
                       ),
-                    if (!compact && group == '工作台')
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(6, 9, 6, 8),
-                        child: Small('连接与系统'),
-                      ),
                   ],
                 ],
               ),
             ),
           ),
-          Container(height: 1, color: colors.line),
           Padding(
             padding:
-                EdgeInsets.fromLTRB(compact ? 8 : 12, 10, compact ? 8 : 12, 6),
+                EdgeInsets.fromLTRB(compact ? 9 : 13, 10, compact ? 9 : 13, 12),
             child: compact
                 ? Column(children: <Widget>[
                     _MiniLink(
                         icon: Icons.public, tooltip: '官网/教程', onTap: () {}),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 6),
                     _MiniLink(
                         icon: Icons.favorite_border,
                         tooltip: '赞助',
                         onTap: () {}),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: 6),
                     _MiniLink(
                         icon: Icons.system_update_alt,
                         tooltip: '检查更新',
                         onTap: () {}),
                   ])
-                : Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
+                      Container(height: 1, color: colors.line),
+                      const SizedBox(height: 10),
                       LauncherChip(label: '官网/教程', onTap: () {}),
-                      LauncherChip(label: '赞助', onTap: () {}),
-                      LauncherChip(label: '检查更新', onTap: () {}),
+                      const SizedBox(height: 6),
+                      Row(children: <Widget>[
+                        Expanded(
+                            child: LauncherChip(label: '赞助', onTap: () {})),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: LauncherChip(label: '检查更新', onTap: () {})),
+                      ]),
                     ],
                   ),
           ),
@@ -607,47 +683,56 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = LauncherTheme.of(context).colors;
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: const EdgeInsets.only(bottom: 4),
       child: Tooltip(
         message: compact ? page.label : '',
         child: Material(
           color: selected ? colors.accentDim : Colors.transparent,
-          borderRadius: BorderRadius.circular(LauncherTokens.radiusNav),
+          shape: shape,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(LauncherTokens.radiusNav),
+            customBorder: shape,
             hoverColor: colors.hover,
-            child: Container(
-              height: 39,
-              padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 12),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(LauncherTokens.radiusNav),
-                border: selected
-                    ? const Border(
-                        left: BorderSide(color: Color(0xFF86ADFF), width: 3))
-                    : null,
-              ),
-              child: Row(
-                mainAxisAlignment: compact
-                    ? MainAxisAlignment.center
-                    : MainAxisAlignment.start,
-                children: <Widget>[
-                  Icon(icon,
-                      size: 18, color: selected ? colors.text : colors.muted),
-                  if (!compact) ...<Widget>[
-                    const SizedBox(width: 10),
-                    Text(
-                      page.label,
-                      style: TextStyle(
-                        color: selected ? colors.text : colors.text2,
-                        fontSize: LauncherTokens.body,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.w400,
+            child: SizedBox(
+              height: compact ? 46 : 42,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 11),
+                child: Row(
+                  mainAxisAlignment: compact
+                      ? MainAxisAlignment.center
+                      : MainAxisAlignment.start,
+                  children: <Widget>[
+                    Icon(icon,
+                        size: 19,
+                        color: selected ? colors.accent : colors.muted),
+                    if (!compact) ...<Widget>[
+                      const SizedBox(width: 11),
+                      Expanded(
+                        child: Text(
+                          page.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selected ? colors.text : colors.text2,
+                            fontSize: LauncherTokens.body,
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (selected)
+                        Container(
+                          width: 5,
+                          height: 5,
+                          decoration: BoxDecoration(
+                              color: colors.accent, shape: BoxShape.circle),
+                        ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

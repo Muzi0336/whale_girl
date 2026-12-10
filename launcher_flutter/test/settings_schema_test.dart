@@ -16,6 +16,22 @@ void main() {
     expect(schema.groupsInSection('advanced'), hasLength(5));
     expect(schema.group('admin')?.fields, hasLength(2));
     expect(schema.group('appearance')?.fields, hasLength(11));
+    expect(
+      schema.groups.expand((group) => group.fields).length,
+      json['coverage']['fieldTotal'],
+    );
+    final paths = schema.groups
+        .expand((group) => group.fields)
+        .map((field) => field.path)
+        .toList();
+    expect(paths.toSet(), hasLength(paths.length));
+    expect(
+      schema.groups
+          .expand((group) => group.fields)
+          .where((field) => field.path.contains('.'))
+          .every((field) => field.path.trim().isNotEmpty),
+      isTrue,
+    );
 
     final chat = schema.group('api.chat');
     expect(chat, isNotNull);

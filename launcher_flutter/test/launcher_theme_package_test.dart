@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui';
@@ -7,6 +8,86 @@ import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 
 void main() {
+  test('final contrast checks inherited text against custom dialog surface',
+      () {
+    final package = LauncherThemePackage.parse(utf8.encode(jsonEncode({
+      'schema': 1,
+      'id': 'dialog-only',
+      'name': 'Dialog',
+      'dialog': {'surface': '#FFFFFF'}
+    })));
+    expect(() => validateThemeAgainstPalette(package),
+        throwsA(isA<LauncherThemeException>()));
+  });
+  test('executable theme persistence keeps background and UI resources',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('theme-runtime-');
+    try {
+      final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': 'runtime-theme',
+          'name': 'Runtime',
+          'colors': <String, dynamic>{'accent': '#39D98A'},
+          'background': <String, dynamic>{
+            'image': 'background.png',
+            'fit': 'contain',
+            'blur': 5,
+            'opacity': 0.7,
+          },
+          'ui': <String, dynamic>{
+            'surfaces': <Object>[
+              <String, dynamic>{
+                'page': 'status',
+                'engine': 'widget',
+                'entry': 'ui/page.json',
+              },
+            ],
+          },
+        })),
+        allowExecutable: true,
+      );
+      final store = LauncherThemeStore(directory.path);
+      await store.save(package, pluginId: package.id);
+      final reopened = LauncherThemeStore(directory.path).loadSelection()!;
+      expect(reopened.package.backgroundImage, 'background.png');
+      expect(reopened.package.backgroundFit, 'contain');
+      expect(reopened.package.backgroundBlur, 5);
+      expect(reopened.package.backgroundOpacity, 0.7);
+      expect(reopened.package.runtime, package.runtime);
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
+  test('restart rejects a theme selection owned by another plugin', () async {
+    final directory = await Directory.systemTemp.createTemp('theme-owner-');
+    try {
+      final store = LauncherThemeStore(directory.path);
+      final theme = {
+        'schema': 1,
+        'id': 'actual-theme',
+        'name': 'Test',
+        'colors': {'accent': '#86ADFF'}
+      };
+      final file = File(store.path);
+      await file.writeAsString(
+          jsonEncode({'pluginId': 'other-theme', 'theme': theme}));
+      expect(store.loadSelection(), isNull);
+      await file.writeAsString(
+          jsonEncode({'pluginId': 'actual-theme', 'theme': theme}));
+      expect(store.loadSelection()?.pluginId, 'actual-theme');
+      final package = store.loadSelection()!.package;
+      await expectLater(store.save(package, pluginId: 'other-theme'),
+          throwsA(isA<LauncherThemeException>()));
+      expect(store.loadSelection()?.pluginId, 'actual-theme');
+      await store.save(package, pluginId: 'actual-theme');
+      final reopened = LauncherThemeStore(directory.path);
+      expect(reopened.loadSelection()?.package.visualDigest(),
+          package.visualDigest());
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  });
   test('parses a compatible level-0 theme package', () {
     final bytes = Uint8List.fromList(
       utf8.encode(

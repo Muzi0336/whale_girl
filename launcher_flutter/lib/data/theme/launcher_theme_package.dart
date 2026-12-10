@@ -31,6 +31,11 @@ class LauncherThemePackage {
     required this.dialogSurface,
     required this.dialogBorder,
     required this.dialogCorner,
+    this.backgroundImage = '',
+    this.backgroundFit = 'cover',
+    this.backgroundBlur = 0,
+    this.backgroundOpacity = 1,
+    this.runtime = const <String, dynamic>{},
   });
 
   static const int schemaVersion = 1;
@@ -70,6 +75,11 @@ class LauncherThemePackage {
   final Color? dialogSurface;
   final Color? dialogBorder;
   final int dialogCorner;
+  final String backgroundImage;
+  final String backgroundFit;
+  final double backgroundBlur;
+  final double backgroundOpacity;
+  final Map<String, dynamic> runtime;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'schema': schemaVersion,
@@ -100,9 +110,21 @@ class LauncherThemePackage {
             if (dialogBorder != null) 'border': toHex(dialogBorder!),
             if (dialogCorner >= 0) 'corner': dialogCorner,
           },
+        if (backgroundImage.isNotEmpty)
+          'background': <String, dynamic>{
+            'image': backgroundImage,
+            if (backgroundFit != 'cover') 'fit': backgroundFit,
+            if (backgroundBlur > 0) 'blur': backgroundBlur,
+            if ((backgroundOpacity - 1).abs() > 0.001)
+              'opacity': backgroundOpacity,
+          },
+        if (runtime.isNotEmpty) 'ui': runtime,
       };
 
-  static LauncherThemePackage parse(List<int> bytes) {
+  static LauncherThemePackage parse(
+    List<int> bytes, {
+    bool allowExecutable = false,
+  }) {
     if (bytes.isEmpty) {
       throw const LauncherThemeException('主题包是空文件。');
     }
@@ -119,19 +141,21 @@ class LauncherThemePackage {
       throw const LauncherThemeException('主题包最外层必须是 JSON 对象。');
     }
     _rejectUnknown(
-        decoded,
-        const <String>{
-          'schema',
-          'id',
-          'name',
-          'author',
-          'version',
-          'colors',
-          'font',
-          'metrics',
-          'dialog',
-        },
-        '主题包');
+      decoded,
+      <String>{
+        'schema',
+        'id',
+        'name',
+        'author',
+        'version',
+        'colors',
+        'font',
+        'metrics',
+        'dialog',
+        if (allowExecutable) ...<String>{'background', 'ui'},
+      },
+      '主题包',
+    );
     final schema = _integer(decoded['schema'], 'schema');
     if (schema != schemaVersion) {
       throw const LauncherThemeException('主题包 schema 必须是 1。');
@@ -227,6 +251,62 @@ class LauncherThemePackage {
       }
     }
 
+    var backgroundImage = '';
+    var backgroundFit = 'cover';
+    var backgroundBlur = 0.0;
+    var backgroundOpacity = 1.0;
+    if (allowExecutable && decoded['background'] != null) {
+      final background = decoded['background'];
+      if (background is! Map<String, dynamic>) {
+        throw const LauncherThemeException('background 必须是对象。');
+      }
+      _rejectUnknown(
+        background,
+        const <String>{'image', 'fit', 'blur', 'opacity'},
+        'background',
+      );
+      backgroundImage =
+          _themeAssetPath(background['image'], 'background.image');
+      if (background.containsKey('fit')) {
+        backgroundFit = _string(background['fit'], 'background.fit');
+        if (!const <String>{
+          'fill',
+          'cover',
+          'contain',
+          'stretch',
+          'none',
+        }.contains(backgroundFit)) {
+          throw const LauncherThemeException('background.fit 无效。');
+        }
+      }
+      if (background.containsKey('blur')) {
+        backgroundBlur = _boundedNumber(
+          background['blur'],
+          'background.blur',
+          minimum: 0,
+          maximum: 40,
+        );
+      }
+      if (background.containsKey('opacity')) {
+        backgroundOpacity = _boundedNumber(
+          background['opacity'],
+          'background.opacity',
+          minimum: 0,
+          maximum: 1,
+        );
+      }
+    }
+    var runtime = const <String, dynamic>{};
+    if (allowExecutable && decoded['ui'] != null) {
+      final ui = decoded['ui'];
+      if (ui is! Map<String, dynamic>) {
+        throw const LauncherThemeException('ui 必须是对象。');
+      }
+      runtime = Map<String, dynamic>.unmodifiable(
+        jsonDecode(jsonEncode(ui)) as Map<String, dynamic>,
+      );
+    }
+
     final package = LauncherThemePackage(
       schema: schema,
       id: id,
@@ -241,6 +321,11 @@ class LauncherThemePackage {
       dialogSurface: dialogSurface,
       dialogBorder: dialogBorder,
       dialogCorner: dialogCorner,
+      backgroundImage: backgroundImage,
+      backgroundFit: backgroundFit,
+      backgroundBlur: backgroundBlur,
+      backgroundOpacity: backgroundOpacity,
+      runtime: runtime,
     );
     if (package.isEmpty) {
       throw const LauncherThemeException('主题包没有声明任何可生效的 token。');
@@ -257,7 +342,9 @@ class LauncherThemePackage {
       dialogBorder == null &&
       dialogCorner < 0 &&
       (fontScale - 1).abs() < 0.001 &&
-      (spacing - 1).abs() < 0.001;
+      (spacing - 1).abs() < 0.001 &&
+      backgroundImage.isEmpty &&
+      runtime.isEmpty;
 
   void validateContrast() {
     final text = colors['text'];
@@ -300,7 +387,40 @@ class LauncherThemePackage {
         'dialog=${toHexOrEmpty(dialogSurface)}',
         'dialogBorder=${toHexOrEmpty(dialogBorder)}',
         'dialogCorner=$dialogCorner',
+        'background=$backgroundImage',
+        'backgroundFit=$backgroundFit',
+        'backgroundBlur=$backgroundBlur',
+        'backgroundOpacity=$backgroundOpacity',
+        'runtime=${jsonEncode(runtime)}',
       ].join('|');
+
+  static String _themeAssetPath(Object? value, String field) {
+    final path = _string(value, field).trim().replaceAll('\\', '/');
+    if (path.isEmpty ||
+        path.startsWith('/') ||
+        path.startsWith('../') ||
+        path.contains('/../') ||
+        !RegExp(r'^[A-Za-z0-9._/-]+$').hasMatch(path)) {
+      throw LauncherThemeException('$field 必须是包内安全相对路径。');
+    }
+    return path;
+  }
+
+  static double _boundedNumber(
+    Object? value,
+    String field, {
+    required double minimum,
+    required double maximum,
+  }) {
+    if (value is! num || !value.isFinite) {
+      throw LauncherThemeException('$field 必须是数字。');
+    }
+    final number = value.toDouble();
+    if (number < minimum || number > maximum) {
+      throw LauncherThemeException('$field 必须在 $minimum 到 $maximum 之间。');
+    }
+    return number;
+  }
 
   static void _rejectUnknown(
     Map<String, dynamic> value,
@@ -522,10 +642,12 @@ class LauncherThemeStore {
         final theme = decoded['theme'];
         final package = LauncherThemePackage.parse(
           utf8.encode(jsonEncode(theme)),
+          allowExecutable: true,
         );
         final pluginId = decoded['pluginId'];
         if (pluginId is! String ||
-            !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId)) {
+            !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
+            package.id != pluginId) {
           return null;
         }
         return LauncherThemeSelection(package: package, pluginId: pluginId);
@@ -545,7 +667,8 @@ class LauncherThemeStore {
     LauncherThemePackage package, {
     required String pluginId,
   }) async {
-    if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId)) {
+    if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(pluginId) ||
+        package.id != pluginId) {
       throw const LauncherThemeException('主题插件 ID 无效。');
     }
     File? file;
@@ -679,6 +802,11 @@ void validateThemeAgainstPalette(LauncherThemePackage package) {
         contrastRatio(colors.accent, colors.bg) <
             LauncherThemePackage.accentContrast ||
         contrastRatio(colors.text, colors.cardBg) <
+            LauncherThemePackage.textContrast ||
+        contrastRatio(
+                colors.text,
+                (package.dialogSurface ?? colors.popupBg)
+                    .withValues(alpha: 1)) <
             LauncherThemePackage.textContrast) {
       throw LauncherThemeException(
         '${dark ? '深色' : '浅色'}下最终对比度不足，主题包未应用。',

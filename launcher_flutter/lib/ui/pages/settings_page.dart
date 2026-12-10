@@ -1035,17 +1035,28 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _importLegacyMemory() async {
     if (_memoryBusy) return;
-    if (!c.snapshot.nodeReady) {
-      setState(() => _memoryStatus = '内核未就绪；停机转换维护流程尚未接通，未修改记忆。');
-      return;
-    }
     if (!await AutoSaveForm.flushAll() || !mounted) return;
     setState(() {
       _memoryBusy = true;
       _memoryStatus = '正在检查旧版记忆…';
     });
-    final service = LegacyMemoryImport(c.api);
+    final service = LegacyMemoryImport(
+      c.api,
+      offlineAutoUpgrade: c.platform.runAutoMemoryUpgrade,
+    );
     try {
+      if (!c.snapshot.nodeReady) {
+        setState(() => _memoryStatus = '内核未运行，正在执行停机转换…');
+        final applied = await service.autoUpgradeOffline();
+        if (!mounted) return;
+        setState(() {
+          _memoryStatus = applied['status'] == 'done'
+              ? '已自动转换，共 ${applied['chats'] ?? 0} 个会话、'
+                  '${applied['messages'] ?? 0} 条原文；原文件已备份。'
+              : '没有需要转换的旧记忆。';
+        });
+        return;
+      }
       final status = await service.inspect();
       if (!mounted) return;
       if (status['pending'] != true) {

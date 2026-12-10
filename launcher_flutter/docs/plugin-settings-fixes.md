@@ -16,12 +16,13 @@
 | 可选字段清除 | 移除字段；对象清除重置子草稿 | plugin_settings_form_test.dart |
 | 数组编辑 | 新增、删除、排序、数量上限；对象行独立编辑 | plugin_settings_form_test.dart |
 | 颜色与时间格式 | 有效编辑归一化，非法草稿保留且保存拒绝 | plugin_setting_formats_test.dart；plugin_settings_validation_test.dart |
+| 颜色选择器 | RGB 三通道、取消保留草稿、确认后写回 `#RRGGBB` | plugin_settings_form_test.dart |
 | 旧配置不合法 | 原始 JSON 回退，阻止非法返回表单；数据不静默转换 | dialog_regressions_test.dart |
 | 保存失败 | 保留输入和弹窗，恢复按钮以便重试 | dialog_regressions_test.dart |
 
 ## 未完成或未证明
 
-- 颜色选择弹窗尚未接入；时间仍为文本输入，不是完整 WPF 时间控件。
+- 时间仍为文本输入，不是完整 WPF 时间控件。
 - 对象数组目前采用纵向分组，不等同于 WPF 桌面表格布局。
 - 数字滑块键盘步进未按 WPF SmallChange 完整验收。
 - 文件、目录选择器已接入，但原生取消、成功及异常尚未实测。

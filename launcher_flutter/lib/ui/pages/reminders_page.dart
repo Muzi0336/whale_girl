@@ -20,7 +20,13 @@ class _RemindersPageState extends State<RemindersPage> {
   final _careMax = TextEditingController();
   final _careQuiet = TextEditingController();
   final _windows = TextEditingController();
+  final _idleSilence = TextEditingController();
+  final _idleCooldown = TextEditingController();
+  final _idleMax = TextEditingController();
+  final _idleWindows = TextEditingController();
+  final _idleGroups = TextEditingController();
   bool _diary = false, _send = false, _reminder = false, _care = false;
+  bool _idle = false;
   bool _onlyMaster = true, _groups = false, _others = false;
   bool _loading = true, _generating = false;
   String _status = '';
@@ -42,7 +48,12 @@ class _RemindersPageState extends State<RemindersPage> {
       _jitter,
       _careMax,
       _careQuiet,
-      _windows
+      _windows,
+      _idleSilence,
+      _idleCooldown,
+      _idleMax,
+      _idleWindows,
+      _idleGroups
     ]) {
       field.dispose();
     }
@@ -58,6 +69,7 @@ class _RemindersPageState extends State<RemindersPage> {
       final diary = config['diary'] as Map<String, dynamic>? ?? {};
       final reminder = config['reminder'] as Map<String, dynamic>? ?? {};
       final care = config['care'] as Map<String, dynamic>? ?? {};
+      final idle = config['groupIdle'] as Map<String, dynamic>? ?? {};
       setState(() {
         _diary = diary['enabled'] == true;
         _send = diary['sendToOwner'] == true;
@@ -76,6 +88,14 @@ class _RemindersPageState extends State<RemindersPage> {
         _windows.text = care['windows'] is List
             ? (care['windows'] as List).join(', ')
             : '09:00-12:00, 14:00-23:00';
+        _idle = idle['enabled'] == true;
+        _idleSilence.text = '${idle['silenceMinutes'] ?? 60}';
+        _idleCooldown.text = '${idle['cooldownMinutes'] ?? 120}';
+        _idleMax.text = '${idle['maxPerDay'] ?? 2}';
+        _idleWindows.text =
+            idle['windows'] is List ? (idle['windows'] as List).join('\n') : '';
+        _idleGroups.text =
+            idle['groups'] is List ? (idle['groups'] as List).join('\n') : '';
         _items = items;
         _loading = false;
         _status = '';
@@ -106,6 +126,17 @@ class _RemindersPageState extends State<RemindersPage> {
       'care.onlyMaster': _onlyMaster,
       'care.allowGroups': _groups,
       'care.allowOthers': _others,
+      'groupIdle.enabled': _idle,
+      'groupIdle.windows': _idleWindows.text
+          .split(RegExp(r'[\r\n]'))
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList(),
+      'groupIdle.groups': _idleGroups.text
+          .split(RegExp(r'[\r\n,，]'))
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList(),
     };
     for (final entry in {
       'reminder.maxPerDay': _max,
@@ -114,6 +145,9 @@ class _RemindersPageState extends State<RemindersPage> {
       'care.jitterMinutes': _jitter,
       'care.maxPerDay': _careMax,
       'care.quietAfterMinutes': _careQuiet,
+      'groupIdle.silenceMinutes': _idleSilence,
+      'groupIdle.cooldownMinutes': _idleCooldown,
+      'groupIdle.maxPerDay': _idleMax,
     }.entries) {
       final number = int.tryParse(entry.value.text.trim());
       if (number == null || number < 0) {
@@ -201,6 +235,11 @@ class _RemindersPageState extends State<RemindersPage> {
                 const Small('每天最多一篇；只记录主人私聊；当天已有就跳过。'),
                 const SizedBox(height: 12),
                 Wrap(spacing: 8, runSpacing: 8, children: [
+                  LauncherButton(
+                    '保存日记设置',
+                    kind: LauncherButtonKind.primary,
+                    onPressed: _save,
+                  ),
                   LauncherButton('立即写一篇',
                       onPressed:
                           c.snapshot.nodeUp && !_generating ? _generate : null),
@@ -225,6 +264,15 @@ class _RemindersPageState extends State<RemindersPage> {
                   _number('每天最多提醒几次（0 = 不限）', _max),
                   _number('刚聊过先跳过（分钟）', _quiet),
                 ]),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LauncherButton(
+                    '保存规则',
+                    kind: LauncherButtonKind.primary,
+                    onPressed: _save,
+                  ),
+                ),
               ])),
           const SizedBox(height: 12),
           LauncherCard(
@@ -236,19 +284,19 @@ class _RemindersPageState extends State<RemindersPage> {
                 Wrap(spacing: 16, runSpacing: 6, children: [
                   LauncherCheckbox(
                       value: _care,
-                      label: '开启主动搭话',
+                      label: '开启定时关心',
                       onChanged: (v) => setState(() => _care = v)),
                   LauncherCheckbox(
                       value: _onlyMaster,
-                      label: '仅主人',
+                      label: '只找主人',
                       onChanged: (v) => setState(() => _onlyMaster = v)),
                   LauncherCheckbox(
                       value: _groups,
-                      label: '允许群聊',
+                      label: '允许定时关心群聊',
                       onChanged: (v) => setState(() => _groups = v)),
                   LauncherCheckbox(
                       value: _others,
-                      label: '允许其他联系人',
+                      label: '允许主动找别人',
                       onChanged: (v) => setState(() => _others = v)),
                 ]),
                 const SizedBox(height: 10),
@@ -260,6 +308,58 @@ class _RemindersPageState extends State<RemindersPage> {
                 ]),
                 const SizedBox(height: 12),
                 LauncherField(label: '主动搭话时段（逗号分隔）', controller: _windows),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LauncherButton(
+                    '保存主动搭话',
+                    kind: LauncherButtonKind.primary,
+                    onPressed: _save,
+                  ),
+                ),
+              ])),
+          const SizedBox(height: 12),
+          LauncherCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                const H2('群聊冷场开话题'),
+                const SizedBox(height: 6),
+                const Small('群里没人说话时，鲸鲸主动开个轻松话题；一次冷场只开口一次，等群友再次发言后重新计时。'),
+                const SizedBox(height: 8),
+                LauncherCheckbox(
+                    value: _idle,
+                    label: '开启群聊冷场开话题',
+                    onChanged: (v) => setState(() => _idle = v)),
+                const SizedBox(height: 10),
+                Wrap(spacing: 16, runSpacing: 12, children: [
+                  _number('安静多久后开口（分钟）', _idleSilence),
+                  _number('同一群两次至少间隔（分钟）', _idleCooldown),
+                  _number('每个群每天最多几次', _idleMax),
+                ]),
+                const SizedBox(height: 10),
+                LauncherField(
+                  label: '允许时段（每行一个，可跨零点）',
+                  controller: _idleWindows,
+                  minLines: 2,
+                  maxLines: 4,
+                ),
+                const SizedBox(height: 10),
+                LauncherField(
+                  label: '选择群聊 ID（每行一个，最多 20 个）',
+                  controller: _idleGroups,
+                  minLines: 3,
+                  maxLines: 6,
+                ),
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LauncherButton(
+                    '保存群聊开话题',
+                    kind: LauncherButtonKind.primary,
+                    onPressed: _save,
+                  ),
+                ),
               ])),
           const SizedBox(height: 12),
           LauncherCard(

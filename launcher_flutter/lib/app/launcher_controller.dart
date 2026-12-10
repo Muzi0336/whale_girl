@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
+import '../data/theme/launcher_executable_theme.dart';
 import '../data/theme/launcher_theme_package.dart';
 import '../platform/launcher_platform.dart';
 import '../platform/phone_control.dart';
@@ -48,6 +49,7 @@ class LauncherAppController extends ChangeNotifier {
   final PluginMarketService pluginMarket;
   LauncherUiConfig _config;
   LauncherThemePackage? activeTheme;
+  LauncherExecutableTheme? activeExecutableTheme;
   String activeThemePluginId = '';
   LauncherRuntimeSnapshot snapshot = const LauncherRuntimeSnapshot();
   LauncherPage page = LauncherPage.status;
@@ -79,8 +81,39 @@ class LauncherAppController extends ChangeNotifier {
     }
     _config = await LauncherUiConfigStore(platform.uiConfigPath).load();
     final theme = LauncherThemeStore(platform.dataDirectory).loadSelection();
-    activeTheme = theme?.package;
-    activeThemePluginId = theme?.pluginId ?? '';
+    activeTheme = null;
+    activeThemePluginId = '';
+    if (theme != null) {
+      try {
+        validateThemeAgainstPalette(theme.package);
+        activeTheme = theme.package;
+        activeThemePluginId = theme.pluginId;
+        if (theme.package.runtime.isNotEmpty) {
+          final installed = (await pluginMarket.listInstalled())
+              .where((item) => item.id == theme.pluginId);
+          if (installed.isEmpty) {
+            throw const LauncherThemeException('可执行主题对应的插件已不存在。');
+          }
+          final item = installed.first;
+          activeExecutableTheme = LauncherExecutableTheme.parse(
+            package: theme.package,
+            installDirectory: item.installDirectory,
+            archiveFiles: <String>{
+              'plugin.json',
+              item.manifest.entry,
+              ...item.bundle.files.keys,
+            },
+            checkFiles: true,
+          );
+        }
+      } on LauncherThemeException catch (error) {
+        // Persisted selections must meet the same rules as a fresh application.
+        activeTheme = null;
+        activeExecutableTheme = null;
+        activeThemePluginId = '';
+        _appendLog('W', '已保存主题未通过校验，使用内置外观：$error');
+      }
+    }
     try {
       if (platform.isWindows) {
         _phoneControl = PhoneControl(platform.rootDirectory, _phoneAction);
@@ -368,18 +401,50 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> applyThemePackage(
     String pluginId,
-    List<int> bytes,
-  ) async {
-    final package = LauncherThemePackage.parse(bytes);
+    List<int> bytes, {
+    String? installDirectory,
+  }) async {
+    final package = LauncherThemePackage.parse(
+      bytes,
+      allowExecutable: true,
+    );
     if (package.id != pluginId) {
       throw const LauncherThemeException('theme.json 的 id 必须与插件清单 id 一致。');
     }
     validateThemeAgainstPalette(package);
+    LauncherExecutableTheme? executable;
+    if (package.runtime.isNotEmpty) {
+      var directory = installDirectory;
+      if (directory == null || directory.isEmpty) {
+        final installed = (await pluginMarket.listInstalled())
+            .where((item) => item.id == pluginId);
+        if (installed.isEmpty) {
+          throw const LauncherThemeException('可执行主题尚未安装。');
+        }
+        directory = installed.first.installDirectory;
+      }
+      final installed = (await pluginMarket.listInstalled())
+          .where((item) => item.id == pluginId);
+      if (installed.isEmpty) {
+        throw const LauncherThemeException('可执行主题尚未安装。');
+      }
+      executable = LauncherExecutableTheme.parse(
+        package: package,
+        installDirectory: directory,
+        archiveFiles: <String>{
+          'plugin.json',
+          installed.first.manifest.entry,
+          ...installed.first.bundle.files.keys,
+        },
+        checkFiles: true,
+      );
+    }
     await LauncherThemeStore(platform.dataDirectory).save(
       package,
       pluginId: pluginId,
     );
     activeTheme = package;
+    activeExecutableTheme = executable;
     activeThemePluginId = pluginId;
     statusText = '已应用主题 ${package.name}';
     notifyListeners();
@@ -388,6 +453,7 @@ class LauncherAppController extends ChangeNotifier {
   Future<void> clearThemePackage() async {
     await LauncherThemeStore(platform.dataDirectory).clear();
     activeTheme = null;
+    activeExecutableTheme = null;
     activeThemePluginId = '';
     statusText = '已恢复内置外观';
     notifyListeners();

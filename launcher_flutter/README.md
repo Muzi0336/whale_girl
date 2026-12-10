@@ -15,9 +15,10 @@
 - Windows / Linux 内核与桥接进程入口，macOS 明确显示桥接不可用
 - 设置字段直接读取 WPF 导出的 `windows-settings.json`，覆盖 11 个分组、76 个字段
 - 插件市场读取真实 `index-v5.json`，支持镜像下载、大小和 SHA-256 校验
-- 插件 ZIP 只允许 `plugin.json` 与该等级入口，拒绝路径穿越、重复条目和符号链接
+- 普通插件 ZIP 只允许 `plugin.json` 与该等级入口；1 级可执行主题可带已声明的 `ui/` 与 `background/` 资源
 - 插件安装、设置、启用、停用和卸载会在本地保留可回滚快照
 - 0 级主题插件源码与 ZIP 原样兼容：`theme.json` 白名单、主题 ID 一致性、明暗合成、对比度门槛和安全色保护
+- 1 级可执行主题支持包内背景、声明式 Flutter Widget、Dart Flutter Widget、HTML 和脚本运行时
 - 主题可覆盖字体、字号缩放、圆角、间距、弹窗底色/描边；`Ok/Warn/Bad` 状态色不可覆盖
 - 系统拒绝写入原 `data/plugins` 时，会自动回退到用户可写目录，原配置目录仍优先读取
 
@@ -27,7 +28,8 @@
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' analyze
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' test
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build bundle
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build windows
+$env:PATH = 'C:\BuildTools;' + $env:PATH
+& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build windows --release --no-tree-shake-icons
 ```
 
 当前机器使用最小化 Visual Studio Build Tools：
@@ -36,7 +38,11 @@
 C:\BuildTools\VS2022
 MSVC 14.44
 Windows SDK 10.0.22621.0
+NuGet 8.0.1（C:\BuildTools\nuget.exe）
 ```
+
+可执行主题需要动态 Flutter Widget，Windows 发布构建使用
+`--no-tree-shake-icons`；WebView 插件还要求 PATH 中能找到 `nuget.exe`。
 
 在线市场冒烟测试：
 
@@ -46,6 +52,9 @@ $env:WHALE_LIVE_MARKET = '1'
 ```
 
 WPF 参考截图保存在 `.preview/wpf/`，后续用于 golden 和人工对照。
+
+主题包兼容与可执行主题格式见 [docs/theme-packages.md](docs/theme-packages.md)。
+本轮 WPF 差距与测试证据见 [docs/parity-repairs.md](docs/parity-repairs.md)。
 
 
 ## 本地回归验证（2026-12-10）

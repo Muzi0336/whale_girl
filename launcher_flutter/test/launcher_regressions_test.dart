@@ -18,6 +18,9 @@ import 'package:whale_launcher/ui/pages/bridge_page.dart';
 import 'package:whale_launcher/ui/pages/stickers_page.dart';
 import 'package:whale_launcher/ui/pages/persona_page.dart';
 import 'package:whale_launcher/ui/pages/plugins_page.dart';
+import 'package:whale_launcher/ui/pages/status_page.dart';
+import 'package:whale_launcher/ui/pages/voice_page.dart';
+import 'package:whale_launcher/ui/pages/moments_page.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 
 Widget themed(Widget child) => LauncherTheme(
@@ -150,18 +153,29 @@ void main() {
     });
   });
 
-  for (final width in [390.0, 600.0, 880.0, 1240.0]) {
+  for (final size in const <Size>[
+    Size(1240, 800),
+    Size(880, 800),
+    Size(880, 508),
+    Size(600, 800),
+    Size(390, 800),
+  ]) {
     for (final page in [
-      'diagnostics',
-      'reminders',
-      'settings',
-      'bridge',
+      'status',
+      'persona',
       'stickers',
-      'persona'
+      'voice',
+      'moments',
+      'reminders',
+      'bridge',
+      'diagnostics',
+      'plugins',
+      'settings',
     ]) {
-      testWidgets('$page scrolls without layout exceptions at $width',
+      testWidgets(
+          '$page scrolls without layout exceptions at ${size.width}x${size.height}',
           (tester) async {
-        tester.view.physicalSize = Size(width, 800);
+        tester.view.physicalSize = size;
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
@@ -180,12 +194,17 @@ void main() {
                     }),
                     200))));
         final child = switch (page) {
+          'status' => StatusPage(controller: c),
           'diagnostics' => DiagnosticsPage(controller: c),
           'reminders' => RemindersPage(controller: c),
           'settings' => SettingsPage(controller: c),
           'bridge' => BridgePage(controller: c),
           'stickers' => StickersPage(controller: c),
-          _ => PersonaPage(controller: c),
+          'persona' => PersonaPage(controller: c),
+          'voice' => VoicePage(controller: c),
+          'moments' => MomentsPage(controller: c),
+          'plugins' => PluginsPage(controller: c),
+          _ => const SizedBox.shrink(),
         };
         await tester.pumpWidget(themed(child));
         await tester.runAsync(
@@ -193,7 +212,10 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
         await tester.drag(
-            find.byType(SingleChildScrollView).first, const Offset(0, -1200));
+          find.byType(SingleChildScrollView).first,
+          const Offset(0, -1200),
+          warnIfMissed: false,
+        );
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

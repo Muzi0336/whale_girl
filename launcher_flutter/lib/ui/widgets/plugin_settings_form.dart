@@ -230,6 +230,34 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
           input,
         ]);
       }
+      if (type == 'string' && spec['format'] == 'color') {
+        input =
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          input,
+          Align(
+              alignment: Alignment.centerLeft,
+              child: LauncherButton('选择…',
+                  onPressed: !widget.enabled
+                      ? null
+                      : () async {
+                          var initial = '#FFFFFF';
+                          try {
+                            initial = normalizePluginSettingString('color',
+                                _controllers[fieldPath]?.text ?? '$value');
+                          } on FormatException {
+                            /* WPF falls back to white for invalid drafts. */
+                          }
+                          final selected = await showDialog<String>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (_) =>
+                                  _PluginColorDialog(initial: initial));
+                          if (!mounted || selected == null) return;
+                          _controllers[fieldPath]?.text = selected;
+                          _update(parent, name, selected);
+                        })),
+        ]);
+      }
       if (type == 'string' && {'file', 'directory'}.contains(spec['format'])) {
         final textInput = input;
         input =
@@ -290,4 +318,57 @@ class _PluginSettingsFormState extends State<PluginSettingsForm> {
   Widget build(BuildContext context) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: _fields(widget.schema, _draft, ''));
+}
+
+/// Same RGB channels and confirm/cancel contract as WPF ColorPickerWindow.
+class _PluginColorDialog extends StatefulWidget {
+  const _PluginColorDialog({required this.initial});
+  final String initial;
+  @override
+  State<_PluginColorDialog> createState() => _PluginColorDialogState();
+}
+
+class _PluginColorDialogState extends State<_PluginColorDialog> {
+  late final List<double> channels = [
+    for (var i = 1; i < 7; i += 2)
+      int.parse(widget.initial.substring(i, i + 2), radix: 16).toDouble()
+  ];
+  String get hex =>
+      '#${channels.map((v) => v.round().toRadixString(16).padLeft(2, '0')).join().toUpperCase()}';
+  @override
+  Widget build(BuildContext context) => LauncherDialog(
+      width: 430,
+      title: const H2('调色'),
+      actions: [
+        LauncherButton('取消', onPressed: () => Navigator.pop(context)),
+        LauncherButton('确定',
+            kind: LauncherButtonKind.primary,
+            onPressed: () => Navigator.pop(context, hex)),
+      ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+            height: 54,
+            decoration: BoxDecoration(
+                color:
+                    Color(0xff000000 | int.parse(hex.substring(1), radix: 16)),
+                borderRadius: BorderRadius.circular(10))),
+        const SizedBox(height: 6),
+        Small(hex),
+        const SizedBox(height: 12),
+        for (var i = 0; i < 3; i++)
+          Row(children: [
+            SizedBox(width: 26, child: Text(['R', 'G', 'B'][i])),
+            Expanded(
+                child: Slider(
+                    key: ValueKey('color-channel-$i'),
+                    min: 0,
+                    max: 255,
+                    value: channels[i],
+                    onChanged: (v) => setState(() => channels[i] = v))),
+            SizedBox(
+                width: 46,
+                child:
+                    Text('${channels[i].round()}', textAlign: TextAlign.right)),
+          ]),
+      ]));
 }

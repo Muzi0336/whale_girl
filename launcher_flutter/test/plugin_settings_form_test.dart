@@ -7,6 +7,44 @@ import 'package:whale_launcher/ui/widgets/plugin_settings_form.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
+  testWidgets('color picker cancel preserves draft and confirm commits RGB',
+      (tester) async {
+    Map<String, dynamic>? saved;
+    await tester.pumpWidget(LauncherTheme(
+        colors: LauncherColors.dark(),
+        config: const LauncherUiConfig(),
+        child: MaterialApp(
+            home: Scaffold(
+                body: PluginSettingsForm(
+          schema: const {
+            'type': 'object',
+            'required': ['tint'],
+            'properties': {
+              'tint': {'type': 'string', 'format': 'color'}
+            }
+          },
+          value: const {'tint': '#123456'},
+          onChanged: (v) => saved = v,
+        )))));
+    await tester.tap(find.text('选择…'));
+    await tester.pumpAndSettle();
+    expect(find.text('#123456'), findsWidgets);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    await tester.tap(find.text('选择…'));
+    await tester.pumpAndSettle();
+    await tester.drag(
+        find.byKey(const ValueKey('color-channel-0')), const Offset(50, 0));
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    await tester.tap(find.text('确定'));
+    await tester.pumpAndSettle();
+    expect(saved!['tint'], matches(RegExp(r'^#[0-9A-F]{6}$')));
+    expect(saved!['tint'], isNot('#123456'));
+    expect(saved!['tint'].substring(3), '3456');
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('restricted boolean enum offers only declared values',
       (tester) async {
     Map<String, dynamic>? saved;

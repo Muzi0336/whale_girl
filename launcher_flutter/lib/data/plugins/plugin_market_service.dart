@@ -9,8 +9,10 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import '../theme/launcher_executable_theme.dart';
 import '../theme/launcher_theme_package.dart';
 import 'plugin_settings_validation.dart';
+import 'official_plugin_records.dart';
 
 const String pluginCatalogUrl =
     'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json';
@@ -81,11 +83,13 @@ class PluginManifest {
                 key.startsWith('model.') ||
                 key.startsWith('message.'),
           ));
-  bool get isTheme => level == 0;
+  bool get isTheme => level == 0 || (level == 1 && runtime == 'theme-runtime');
+
+  bool get isExecutableTheme => level == 1 && runtime == 'theme-runtime';
 
   String get levelLabel => switch (level) {
         0 => '纯数据主题',
-        1 => '受限 Wasm',
+        1 => isExecutableTheme ? '可执行主题' : '受限 Wasm',
         2 => '受限 Wasm 工具',
         3 => '聊天 Wasm',
         4 => 'Node 完整权限',
@@ -120,23 +124,26 @@ class PluginManifest {
     if (level < 0 || level > 4) {
       throw const PluginMarketException('插件等级无效。');
     }
-    final expectedRuntime = switch (level) {
-      0 => 'theme-data',
-      1 || 2 || 3 => 'wasm-restricted',
-      4 => 'node-full',
-      _ => '',
+    final allowedRuntimeEntries = switch (level) {
+      0 => const <String, String>{
+          'theme-data': 'theme.json',
+        },
+      1 => const <String, String>{
+          'wasm-restricted': 'plugin.wasm',
+          'theme-runtime': 'theme.json',
+        },
+      2 || 3 => const <String, String>{
+          'wasm-restricted': 'plugin.wasm',
+        },
+      4 => const <String, String>{
+          'node-full': 'plugin.js',
+        },
+      _ => const <String, String>{},
     };
-    if (runtime != expectedRuntime) {
-      throw PluginMarketException('等级 $level 的 runtime 必须是 $expectedRuntime。');
-    }
-    final expectedEntry = switch (level) {
-      0 => 'theme.json',
-      1 || 2 || 3 => 'plugin.wasm',
-      4 => 'plugin.js',
-      _ => '',
-    };
-    if (entry != expectedEntry) {
-      throw PluginMarketException('等级 $level 的入口必须是 $expectedEntry。');
+    if (allowedRuntimeEntries[runtime] != entry) {
+      throw PluginMarketException(
+        '等级 $level 的 runtime/entry 组合无效：$runtime / $entry。',
+      );
     }
     if (name.isEmpty ||
         name.length > 80 ||
@@ -153,8 +160,10 @@ class PluginManifest {
     final calls = _stringList(raw['calls'], 'calls');
     final dataAccess =
         _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
-    if (level == 0 && (provides.isNotEmpty || calls.isNotEmpty)) {
-      throw const PluginMarketException('0 级主题不能声明 provides 或 calls。');
+    final executableTheme = level == 1 && runtime == 'theme-runtime';
+    if ((level == 0 || executableTheme) &&
+        (provides.isNotEmpty || calls.isNotEmpty)) {
+      throw const PluginMarketException('主题不能声明 provides 或 calls。');
     }
     if ((level == 1 || level == 2) && calls.isNotEmpty) {
       throw const PluginMarketException('1–2 级插件不能声明 calls。');
@@ -164,8 +173,8 @@ class PluginManifest {
         throw const PluginMarketException('1–2 级插件不能声明 dataAccess。');
       }
     }
-    if (level == 0 && raw.containsKey('settingsSchema')) {
-      throw const PluginMarketException('0 级主题不能声明 settingsSchema。');
+    if ((level == 0 || executableTheme) && raw.containsKey('settingsSchema')) {
+      throw const PluginMarketException('主题不能声明 settingsSchema。');
     }
     Map<String, dynamic>? settingsSchema;
     if (raw['settingsSchema'] != null) {
@@ -262,6 +271,7 @@ class PluginCatalogEntry {
     required this.updatedAt,
     required this.readme,
     required this.discussionIssue,
+    this.images = const [],
   });
 
   final PluginManifest manifest;
@@ -273,12 +283,34 @@ class PluginCatalogEntry {
   final String updatedAt;
   final PluginDisplayAsset? readme;
   final int discussionIssue;
+  final List<PluginDisplayAsset> images;
 
   String get id => manifest.id;
   String get name => manifest.name;
   String get author => manifest.author;
   String get version => manifest.version;
   int get level => manifest.level;
+
+  bool get isOfficial {
+    for (final record in officialPluginRecords) {
+      if (record['id'] != id ||
+          record['version'] != version ||
+          record['manifestSha256'] != manifestSha256 ||
+          record['packageSha256'] != packageSha256) {
+        continue;
+      }
+      final canonical = jsonEncode(manifest.raw).replaceAllMapped(
+          RegExp(r"[^\x20-\x7e]|[<>&'+`]"),
+          (match) => match[0]!
+              .codeUnits
+              .map((unit) =>
+                  '\\u${unit.toRadixString(16).toUpperCase().padLeft(4, '0')}')
+              .join());
+      return sha256.convert(utf8.encode(canonical)).toString() ==
+          record['catalogSha256'];
+    }
+    return false;
+  }
 
   static PluginCatalogEntry? tryParse(Object? value) {
     if (value is! Map) return null;
@@ -334,6 +366,21 @@ class PluginCatalogEntry {
         packageBytes: bytes,
         updatedAt: _textValue(displayMap['updatedAt']),
         readme: readme,
+        images: displayMap['images'] is List
+            ? (displayMap['images'] as List)
+                .map(PluginDisplayAsset.fromJson)
+                .where((asset) =>
+                    asset.path.startsWith('plugins/${manifest.id}/') &&
+                    !asset.path.contains('..') &&
+                    !asset.path.contains('\\') &&
+                    RegExp(r'\.(png|jpe?g|gif)$', caseSensitive: false)
+                        .hasMatch(asset.path) &&
+                    _isSha256Hex(asset.sha256) &&
+                    asset.bytes > 0 &&
+                    asset.bytes <= 2 * 1024 * 1024)
+                .take(8)
+                .toList()
+            : const [],
         discussionIssue: issueValue is num ? issueValue.toInt() : 0,
       );
     } catch (_) {
@@ -351,6 +398,7 @@ class PluginPackageBundle {
     required this.packageSha256,
     required this.manifestSha256,
     required this.entrySha256,
+    this.files = const <String, Uint8List>{},
   });
 
   final Uint8List archiveBytes;
@@ -360,6 +408,7 @@ class PluginPackageBundle {
   final String packageSha256;
   final String manifestSha256;
   final String entrySha256;
+  final Map<String, Uint8List> files;
 }
 
 class InstalledPlugin {
@@ -422,6 +471,12 @@ class PersonaCatalogEntry {
   }
 }
 
+class MarketFavorite {
+  const MarketFavorite(this.count, this.favorited);
+  final int count;
+  final bool favorited;
+}
+
 class PluginMarketService {
   PluginMarketService({
     required this.rootDirectory,
@@ -439,6 +494,121 @@ class PluginMarketService {
 
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
+
+  static const favoritesUrl =
+      'https://whalegirl-market-favorites.chrisgao0312.workers.dev/api/favorites';
+
+  Future<String> _favoriteKey() async {
+    await _ensurePluginsRoot();
+    final file = File(p.join(pluginsRoot, 'market-favorites.key'));
+    if (FileSystemEntity.isLinkSync(file.path)) {
+      throw const PluginMarketException('收藏凭据不能是链接');
+    }
+    if (!await file.exists()) {
+      final random = Random.secure();
+      final key = List.generate(
+              32, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+          .join();
+      await file.writeAsString(key, flush: true);
+    }
+    final key = await file.readAsString();
+    if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(key)) {
+      throw const PluginMarketException('本地收藏凭据无效');
+    }
+    return key;
+  }
+
+  static Map<String, MarketFavorite> parseFavorites(Object? payload) {
+    if (payload is! Map || payload['favorites'] is! List) {
+      throw const PluginMarketException('收藏统计格式无效');
+    }
+    final result = <String, MarketFavorite>{};
+    for (final item in payload['favorites'] as List) {
+      if (item is! Map ||
+          item['id'] is! String ||
+          !RegExp(r'^[a-z][a-z0-9-]*$').hasMatch(item['id'] as String) ||
+          item['count'] is! int ||
+          (item['count'] as int) < 0 ||
+          item['favorited'] is! bool ||
+          (item['favorited'] == true && item['count'] == 0) ||
+          result.containsKey(item['id'])) {
+        throw const PluginMarketException('收藏统计格式无效');
+      }
+      result[item['id'] as String] =
+          MarketFavorite(item['count'] as int, item['favorited'] as bool);
+    }
+    return result;
+  }
+
+  Future<Map<String, MarketFavorite>> _favoriteRequest(Uri uri,
+      {String? id, bool? favorited}) async {
+    final request = http.Request(id == null ? 'GET' : 'PUT', uri)
+      ..followRedirects = false
+      ..headers['Authorization'] = 'Bearer ${await _favoriteKey()}';
+    if (id != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({'id': id, 'favorited': favorited});
+    }
+    return (() async {
+      final response = await _client.send(request);
+      if (response.statusCode != 200) {
+        throw const PluginMarketException('暂时无法连接收藏服务，请稍后重试');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.stream) {
+        bytes.addAll(chunk);
+        if (bytes.length > 32 * 1024) {
+          throw const PluginMarketException('收藏统计超过大小限制');
+        }
+      }
+      return parseFavorites(jsonDecode(utf8.decode(bytes)));
+    })()
+        .timeout(const Duration(seconds: 8));
+  }
+
+  Future<Map<String, MarketFavorite>> favorites(Iterable<String> ids) async {
+    final values = ids.toSet().toList();
+    final result = <String, MarketFavorite>{};
+    for (var i = 0; i < values.length; i += 64) {
+      final batch = values.skip(i).take(64).toList();
+      final states = await _favoriteRequest(Uri.parse(favoritesUrl)
+          .replace(queryParameters: {'ids': batch.join(',')}));
+      if (batch.any((id) => !states.containsKey(id))) {
+        throw const PluginMarketException('收藏统计缺少插件数据');
+      }
+      result.addAll(states);
+    }
+    return result;
+  }
+
+  Future<MarketFavorite> setFavorite(String id, bool favorited) async {
+    if (!RegExp(r'^[a-z][a-z0-9-]*$').hasMatch(id)) {
+      throw const PluginMarketException('插件 ID 无效');
+    }
+    final states = await _favoriteRequest(Uri.parse(favoritesUrl),
+        id: id, favorited: favorited);
+    final state = states[id];
+    if (state == null || state.favorited != favorited) {
+      throw const PluginMarketException('未收到收藏确认');
+    }
+    return state;
+  }
+
+  Future<Map<int, int>> feedback() async {
+    final bytes = await _download(
+      'https://api.github.com/repos/Muzi0336/WG-plugins/issues?state=open&per_page=100',
+      1024 * 1024,
+    ).timeout(const Duration(seconds: 8));
+    final issues = jsonDecode(utf8.decode(bytes)) as List;
+    return {
+      for (final issue in issues)
+        if (issue is Map &&
+            !issue.containsKey('pull_request') &&
+            issue['number'] is int &&
+            issue['comments'] is int)
+          issue['number'] as int: issue['comments'] as int
+    };
+  }
 
   Future<List<PersonaCatalogEntry>> personaCatalog() async {
     final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
@@ -738,7 +908,8 @@ class PluginMarketService {
     }
     final entryLimit = switch (manifest.level) {
       0 => pluginThemeLimit,
-      1 || 2 || 3 => pluginWasmLimit,
+      1 => manifest.isExecutableTheme ? pluginThemeLimit : pluginWasmLimit,
+      2 || 3 => pluginWasmLimit,
       4 => pluginNodeLimit,
       _ => 0,
     };
@@ -747,7 +918,64 @@ class PluginMarketService {
         '${manifest.entry} 大小必须在 1 到 $entryLimit 字节之间。',
       );
     }
-    if (files.length != 2 ||
+    final entryBytes = Uint8List.fromList(entryFile.content);
+    final bundleFiles = <String, Uint8List>{};
+    if (manifest.isTheme) {
+      final theme = LauncherThemePackage.parse(
+        entryBytes,
+        allowExecutable: manifest.isExecutableTheme,
+      );
+      if (theme.id != manifest.id) {
+        throw const PluginMarketException(
+          'theme.json 的 id 必须与插件清单 id 一致。',
+        );
+      }
+      final expectedFiles = <String>{'plugin.json', manifest.entry};
+      if (manifest.isExecutableTheme) {
+        final executable = LauncherExecutableTheme.parse(
+          package: theme,
+          installDirectory: '',
+          archiveFiles: files.keys.toSet(),
+        );
+        for (final surface in executable.surfaces) {
+          expectedFiles.add(surface.entry);
+          if (surface.script.isNotEmpty) expectedFiles.add(surface.script);
+          final limit = surface.engine == LauncherThemeSurfaceEngine.widget
+              ? LauncherExecutableTheme.maxWidgetBytes
+              : LauncherExecutableTheme.maxSurfaceBytes;
+          final asset = files[surface.entry]!;
+          if (asset.size <= 0 || asset.size > limit) {
+            throw PluginMarketException('主题界面资源大小无效：${surface.entry}');
+          }
+          if (surface.script.isNotEmpty) {
+            final script = files[surface.script]!;
+            if (script.size <= 0 ||
+                script.size > LauncherExecutableTheme.maxSurfaceBytes) {
+              throw PluginMarketException('主题脚本大小无效：${surface.script}');
+            }
+          }
+        }
+        if (theme.backgroundImage.isNotEmpty) {
+          expectedFiles.add(theme.backgroundImage);
+          final background = files[theme.backgroundImage]!;
+          if (background.size <= 0 ||
+              background.size > LauncherExecutableTheme.maxBackgroundBytes) {
+            throw PluginMarketException('主题背景图大小无效：${theme.backgroundImage}');
+          }
+        }
+      }
+      if (files.keys.toSet().length != expectedFiles.length ||
+          !files.keys.toSet().containsAll(expectedFiles)) {
+        throw const PluginMarketException(
+          '主题 ZIP 含未声明文件或缺少已声明资源。',
+        );
+      }
+      for (final name in expectedFiles) {
+        if (name != 'plugin.json' && name != manifest.entry) {
+          bundleFiles[name] = Uint8List.fromList(files[name]!.content);
+        }
+      }
+    } else if (files.length != 2 ||
         !files.keys.toSet().containsAll(<String>[
           'plugin.json',
           manifest.entry,
@@ -755,15 +983,6 @@ class PluginMarketService {
       throw const PluginMarketException(
         '安装 ZIP 根目录只能包含 plugin.json 和该等级入口。',
       );
-    }
-    final entryBytes = Uint8List.fromList(entryFile.content);
-    if (manifest.level == 0) {
-      final theme = LauncherThemePackage.parse(entryBytes);
-      if (theme.id != manifest.id) {
-        throw const PluginMarketException(
-          'theme.json 的 id 必须与插件清单 id 一致。',
-        );
-      }
     }
     return PluginPackageBundle(
       archiveBytes: Uint8List.fromList(bytes),
@@ -773,6 +992,7 @@ class PluginMarketService {
       packageSha256: _sha256(bytes),
       manifestSha256: _sha256(manifestBytes),
       entrySha256: _sha256(entryBytes),
+      files: Map<String, Uint8List>.unmodifiable(bundleFiles),
     );
   }
 
@@ -819,12 +1039,16 @@ class PluginMarketService {
     final old = installed.where((item) => item.id == manifest.id).firstOrNull;
     final oldEntry =
         old == null ? null : File(p.join(installDir.path, old.manifest.entry));
+    final oldAssets = old?.bundle.files.keys.toSet() ?? const <String>{};
+    final newAssets = bundle.files.keys.toSet();
     final targets = <File>[
       zipFile,
       File(p.join(installDir.path, 'plugin.json')),
       File(p.join(installDir.path, manifest.entry)),
       File(p.join(installDir.path, 'grant.json')),
       File(p.join(installDir.path, 'settings.json')),
+      for (final name in <String>{...oldAssets, ...newAssets})
+        File(p.join(installDir.path, name)),
       if (oldEntry != null &&
           old != null &&
           old.manifest.entry != manifest.entry)
@@ -856,6 +1080,15 @@ class PluginMarketService {
         File(p.join(installDir.path, manifest.entry)),
         bundle.entryBytes,
       );
+      for (final entry in bundle.files.entries) {
+        final target = File(p.join(installDir.path, entry.key));
+        await target.parent.create(recursive: true);
+        await _atomicWrite(target, entry.value);
+      }
+      for (final name in oldAssets.difference(newAssets)) {
+        final stale = File(p.join(installDir.path, name));
+        if (await stale.exists()) await stale.delete();
+      }
       final grant = File(p.join(installDir.path, 'grant.json'));
       if (await grant.exists()) await grant.delete();
       final dataDir = Directory(p.join(installDir.path, 'data'));
@@ -923,6 +1156,32 @@ class PluginMarketService {
                 bundle.manifestSha256 ||
             _sha256(await installedEntry.readAsBytes()) != bundle.entrySha256) {
           continue;
+        }
+        var assetsValid = true;
+        for (final entry in bundle.files.entries) {
+          final file = File(p.join(installDir, entry.key));
+          if (!await file.exists() ||
+              _sha256(await file.readAsBytes()) != _sha256(entry.value)) {
+            assetsValid = false;
+            break;
+          }
+        }
+        if (!assetsValid) continue;
+        if (bundle.manifest.isExecutableTheme) {
+          final theme = LauncherThemePackage.parse(
+            bundle.entryBytes,
+            allowExecutable: true,
+          );
+          LauncherExecutableTheme.parse(
+            package: theme,
+            installDirectory: installDir,
+            archiveFiles: <String>{
+              'plugin.json',
+              bundle.manifest.entry,
+              ...bundle.files.keys,
+            },
+            checkFiles: true,
+          );
         }
         result.add(
           InstalledPlugin(
@@ -1017,6 +1276,7 @@ class PluginMarketService {
       'plugin.js',
       'settings.json',
       installedPlugin.manifest.entry,
+      ...installedPlugin.bundle.files.keys,
     }) {
       final file = File(p.join(installDir.path, name));
       if (name == 'data') continue;
@@ -1074,6 +1334,35 @@ class PluginMarketService {
         await grantFile.delete();
       }
     }
+  }
+
+  Future<Uint8List> fetchReadmeImage(
+      PluginCatalogEntry entry, String source) async {
+    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+    final value = source.trim();
+    final uri = Uri.tryParse(value);
+    String path;
+    if (uri != null && uri.hasScheme) {
+      if (!value.startsWith(root) || uri.scheme != 'https') {
+        throw const PluginMarketException('图片地址不在市场仓库');
+      }
+      path = value.substring(root.length);
+    } else {
+      final base = entry.readme?.path ?? 'plugins/${entry.id}/README.md';
+      path =
+          '${base.substring(0, base.lastIndexOf('/') + 1)}${value.replaceFirst(RegExp(r'^/+'), '')}';
+    }
+    if (path.contains('..') || path.contains('\\')) {
+      throw const PluginMarketException('图片地址非法');
+    }
+    final assets = entry.images.where((asset) => asset.path == path);
+    if (assets.isEmpty) throw const PluginMarketException('图片未在展示元数据中声明');
+    final asset = assets.first;
+    final bytes = await _download('$root$path', 2 * 1024 * 1024);
+    if (bytes.length != asset.bytes || _sha256(bytes) != asset.sha256) {
+      throw const PluginMarketException('图片与目录声明不一致');
+    }
+    return bytes;
   }
 
   Future<Uint8List> fetchReadme(
@@ -1177,6 +1466,7 @@ class PluginMarketService {
 
   bool _allowedDownloadHost(String host) => const <String>{
         'raw.githubusercontent.com',
+        'api.github.com',
         'github.com',
         'objects.githubusercontent.com',
         'cdn.jsdelivr.net',

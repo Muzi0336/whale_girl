@@ -6,6 +6,29 @@ import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/api/legacy_memory_import.dart';
 
 void main() {
+  test('offline auto upgrade validates the maintenance runner result',
+      () async {
+    var runs = 0;
+    final service = LegacyMemoryImport(
+      LauncherApi(client: MockClient((_) async {
+        fail('offline upgrade must not call the kernel');
+      })),
+      offlineAutoUpgrade: () async {
+        runs++;
+        return <String, dynamic>{
+          'ok': true,
+          'status': 'done',
+          'chats': 2,
+          'messages': 3,
+        };
+      },
+    );
+    final result = await service.autoUpgradeOffline();
+    expect(result['status'], 'done');
+    expect(result['chats'], 2);
+    expect(runs, 1);
+  });
+
   test('legacy import preserves preview/apply/ack boundaries', () async {
     final calls = <String>[];
     final api = LauncherApi(client: MockClient((request) async {
