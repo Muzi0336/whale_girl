@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
@@ -29,6 +28,7 @@ Future<void> main() async {
       backgroundColor: Colors.transparent,
       skipTaskbar: false,
     );
+    await windowManager.setPreventClose(true);
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
       await windowManager.focus();
@@ -91,7 +91,7 @@ class LauncherApp extends StatelessWidget {
             alpha: controller.config.surfaceOpacity,
           ),
           popupBg: colors.popupBg.withValues(
-            alpha: math.max(controller.config.surfaceOpacity, 0.88),
+            alpha: 1,
           ),
           surface3: colors.surface3.withValues(
             alpha: controller.config.surfaceOpacity,

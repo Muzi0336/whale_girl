@@ -8,6 +8,7 @@ import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
 import '../data/theme/launcher_theme_package.dart';
 import '../platform/launcher_platform.dart';
+import '../platform/phone_control.dart';
 
 enum LauncherPage {
   status('状态', '工作台'),
@@ -32,7 +33,12 @@ class LauncherAppController extends ChangeNotifier {
     LauncherApi? api,
     PluginMarketService? pluginMarket,
     LauncherUiConfig? initialConfig,
-  })  : api = api ?? LauncherApi(),
+  })  : api = api ??
+            LauncherApi(
+              localRead: (path) => platform.localConfiguration(path),
+              localWrite: (path, body) =>
+                  platform.localConfiguration(path, body),
+            ),
         pluginMarket = pluginMarket ??
             PluginMarketService(rootDirectory: platform.rootDirectory),
         _config = initialConfig ?? const LauncherUiConfig();
@@ -48,26 +54,42 @@ class LauncherAppController extends ChangeNotifier {
   bool compactSidebar = false;
   bool loadingStatus = false;
   bool shuttingDown = false;
+  bool starting = false;
   bool logPaused = false;
   String statusText = '启动器就绪';
   String version = '4.3.1';
   List<String> logs = <String>[];
   LauncherProcessInfo? _kernel;
   LauncherProcessInfo? _bridge;
+  PhoneControl? _phoneControl;
+  bool phoneControlReady = false;
   Timer? _pollTimer;
   Timer? _logTimer;
-  int _logCursor = 0;
 
   LauncherUiConfig get config => _config;
-  bool get kernelOwned => _kernel != null;
-  bool get bridgeOwned => _bridge != null;
-  bool get isBusy => loadingStatus || shuttingDown;
+  bool get kernelOwned => _kernel != null && _kernel!.exitCode == null;
+  bool get bridgeOwned => _bridge != null && _bridge!.exitCode == null;
+  bool get isBusy => starting || shuttingDown;
 
   Future<void> initialize() async {
+    try {
+      await platform.hostControl.restore();
+    } catch (error) {
+      _appendLog('W', '主机电源配置恢复失败：$error');
+    }
     _config = await LauncherUiConfigStore(platform.uiConfigPath).load();
     final theme = LauncherThemeStore(platform.dataDirectory).loadSelection();
     activeTheme = theme?.package;
     activeThemePluginId = theme?.pluginId ?? '';
+    try {
+      if (platform.isWindows) {
+        _phoneControl = PhoneControl(platform.rootDirectory, _phoneAction);
+        await _phoneControl!.start();
+        phoneControlReady = true;
+      }
+    } catch (error) {
+      _appendLog('W', '手机控制通道启动失败：$error');
+    }
     _appendLog('I', '启动器就绪 · ${platform.rootDirectory}');
     notifyListeners();
     await refreshStatus();
@@ -75,6 +97,114 @@ class LauncherAppController extends ChangeNotifier {
         Timer.periodic(const Duration(seconds: 2), (_) => refreshStatus());
     _logTimer =
         Timer.periodic(const Duration(milliseconds: 350), (_) => _drainLogs());
+  }
+
+  Future<Map<String, dynamic>> _phoneAction(
+      String action, Map<String, dynamic> payload) async {
+    final host = platform.hostControl;
+    if (action.startsWith('host-')) {
+      if (action == 'host-state') {
+        return {'ok': true, 'data': await host.load()};
+      }
+      if (action == 'host-keep-awake') {
+        return {
+          'ok': true,
+          'data': await host.update('keepAwake', payload['mode'])
+        };
+      }
+      if (action == 'host-wake-display') {
+        await host.wakeDisplay();
+        return {'ok': true};
+      }
+      if (action == 'host-display-off') {
+        await host.displayOff();
+        return {'ok': true};
+      }
+      if (action == 'host-config') {
+        if (payload.containsKey('remoteProcessLaunch')) {
+          return {'ok': false, 'error': '请在电脑端更改允许手机启动内核。'};
+        }
+        for (final key in ['autoStart', 'displayControl']) {
+          if (payload.containsKey(key)) {
+            if (payload[key] is! bool) return {'ok': false, 'error': '主机设置无效'};
+            await host.update(key, payload[key]);
+          }
+        }
+        return {'ok': true, 'data': await host.load()};
+      }
+    }
+    if (action == 'configuration-read' || action == 'configuration-save') {
+      final reading = action == 'configuration-read';
+      const readable = {
+        '/api/config',
+        '/api/persona',
+        '/api/persona/presets',
+        '/api/features',
+        '/api/moments/settings',
+        '/api/moments/publish-settings',
+        '/api/reminders',
+        '/api/settings'
+      };
+      const writable = {
+        '/api/config',
+        '/api/persona',
+        '/api/persona/preset',
+        '/api/features',
+        '/api/settings',
+        '/api/moments/settings',
+        '/api/moments/publish-settings'
+      };
+      final path = payload['path'];
+      if (path is! String || !(reading ? readable : writable).contains(path)) {
+        return {'ok': false, 'error': '这个设置不能通过手机调整'};
+      }
+      if (!reading && payload['body'] is! Map<String, dynamic>) {
+        return {'ok': false, 'error': '设置内容无效'};
+      }
+      final result =
+          reading ? await api.get(path) : await api.post(path, payload['body']);
+      return result.ok
+          ? {'ok': true, 'data': result.data}
+          : {'ok': false, 'error': result.error};
+    }
+    if (action == 'diagnostics') {
+      await refreshStatus();
+      return {
+        'ok': true,
+        'kernelRunning': snapshot.nodeUp,
+        'kernelReady': snapshot.nodeReady,
+        'bridgeRunning': bridgeOwned,
+        'bridgeOnline': snapshot.bridgeOnline,
+        'logs': logs.skip(logs.length > 120 ? logs.length - 120 : 0).toList()
+      };
+    }
+    if (!{'start', 'stop', 'restart', 'restart-bridge'}.contains(action)) {
+      return {'ok': false, 'error': '未知操作'};
+    }
+    if (isBusy) return {'ok': false, 'error': '启动器正在执行另一项操作'};
+    final state = await host.load();
+    if (action != 'stop' &&
+        (state['standardUser'] != true ||
+            state['remoteProcessLaunch'] != true)) {
+      return {'ok': false, 'error': '请在电脑端以普通用户开启允许手机启动内核'};
+    }
+    if (snapshot.externalNode) {
+      return {'ok': false, 'error': '内核由其他进程启动，请通过原入口停止'};
+    }
+    switch (action) {
+      case 'start':
+        await startAll();
+      case 'stop':
+        await stopAll();
+      case 'restart':
+        await restartAll();
+      case 'restart-bridge':
+        await restartBridge();
+    }
+    return {
+      'ok': action == 'stop' ? !snapshot.nodeUp : snapshot.nodeReady,
+      'message': statusText
+    };
   }
 
   void selectPage(LauncherPage value) {
@@ -94,36 +224,42 @@ class LauncherAppController extends ChangeNotifier {
     if (loadingStatus) return;
     loadingStatus = true;
     notifyListeners();
-    final next = await api.status();
-    final ownedNode = _kernel != null;
-    final ownedBridge = _bridge != null;
-    snapshot = LauncherRuntimeSnapshot(
-      nodeUp: next.nodeUp || ownedNode,
-      nodeReady: next.nodeReady || ownedNode,
-      externalNode: next.nodeUp && !ownedNode,
-      ownedNode: ownedNode,
-      bridgeOnline: next.bridgeOnline || ownedBridge,
-      bridgeOwned: ownedBridge,
-      wechatOnline: next.wechatOnline,
-      port: next.port,
-      uptimeSeconds: next.uptimeSeconds,
-      provider: next.provider,
-      model: next.model,
-      needsKey: next.needsKey,
-      hasKey: next.hasKey,
-      mock: next.mock,
-      bridgeLastSeenSeconds: next.bridgeLastSeenSeconds,
-      bridgeUia: next.bridgeUia,
-      bridgeListener: next.bridgeListener,
-      bridgeWechatPid: next.bridgeWechatPid,
-      error: next.error,
-    );
-    loadingStatus = false;
-    notifyListeners();
+    try {
+      final next = await api.status();
+      final ownedNode = kernelOwned;
+      final ownedBridge = bridgeOwned;
+      snapshot = LauncherRuntimeSnapshot(
+        nodeUp: next.nodeUp || ownedNode,
+        nodeReady: next.nodeReady,
+        externalNode: next.nodeUp && !ownedNode,
+        ownedNode: ownedNode,
+        bridgeOnline: next.bridgeOnline,
+        bridgeOwned: ownedBridge,
+        wechatOnline: next.wechatOnline,
+        port: next.port,
+        uptimeSeconds: next.uptimeSeconds,
+        provider: next.provider,
+        model: next.model,
+        needsKey: next.needsKey,
+        hasKey: next.hasKey,
+        mock: next.mock,
+        bridgeLastSeenSeconds: next.bridgeLastSeenSeconds,
+        bridgeUia: next.bridgeUia,
+        bridgeListener: next.bridgeListener,
+        bridgeWechatPid: next.bridgeWechatPid,
+        error: next.error,
+        lastUsage: next.lastUsage,
+      );
+    } finally {
+      loadingStatus = false;
+      notifyListeners();
+    }
   }
 
   Future<void> startAll() async {
-    if (shuttingDown) return;
+    if (isBusy) return;
+    starting = true;
+    notifyListeners();
     try {
       if (!snapshot.nodeUp) {
         statusText = '正在启动内核…';
@@ -149,6 +285,8 @@ class LauncherAppController extends ChangeNotifier {
       await refreshStatus();
     } catch (error) {
       statusText = '启动失败：$error';
+    } finally {
+      starting = false;
     }
     notifyListeners();
   }
@@ -158,19 +296,42 @@ class LauncherAppController extends ChangeNotifier {
     shuttingDown = true;
     statusText = '正在停止内核与桥接…';
     notifyListeners();
-    if (force || _bridge != null) await _stopProcess(_bridge);
-    if (force || _kernel != null) await _stopProcess(_kernel);
-    _bridge = null;
-    _kernel = null;
-    shuttingDown = false;
-    statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
-    notifyListeners();
+    try {
+      if (force || _bridge != null) await _stopProcess(_bridge);
+      if (force || _kernel != null) await _stopProcess(_kernel);
+      _bridge = null;
+      _kernel = null;
+      statusText = snapshot.externalNode ? '外部内核仍在运行；启动器未将它终止' : '已停止';
+    } catch (error) {
+      statusText = '停止失败：$error';
+    } finally {
+      shuttingDown = false;
+      notifyListeners();
+    }
     await refreshStatus();
   }
 
   Future<void> restartAll() async {
     await stopAll(force: false);
     await startAll();
+  }
+
+  Future<void> restartBridge() async {
+    if (isBusy) return;
+    starting = true;
+    notifyListeners();
+    try {
+      if (!platform.bridgeSupported) throw StateError('当前平台暂无微信桥接');
+      if (!snapshot.nodeUp) throw StateError('请先启动内核');
+      await _stopProcess(_bridge);
+      _bridge = await platform.startBridge();
+      statusText = '桥接已重新启动，正在连接微信…';
+    } catch (error) {
+      statusText = '重启桥接失败：$error';
+    } finally {
+      starting = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _stopProcess(LauncherProcessInfo? info) async {
@@ -256,7 +417,6 @@ class LauncherAppController extends ChangeNotifier {
 
   void clearLogs() {
     logs = <String>[];
-    _logCursor = 0;
     notifyListeners();
   }
 
@@ -274,8 +434,9 @@ class LauncherAppController extends ChangeNotifier {
     var changed = false;
     for (final source in sources) {
       if (source == null) continue;
-      while (_logCursor < source.logLines.length) {
-        logs.add(source.logLines[_logCursor++]);
+      if (source.logLines.isNotEmpty) {
+        logs.addAll(source.logLines);
+        source.logLines.clear();
         changed = true;
       }
     }
@@ -289,6 +450,7 @@ class LauncherAppController extends ChangeNotifier {
   void dispose() {
     _pollTimer?.cancel();
     _logTimer?.cancel();
+    unawaited(_phoneControl?.dispose() ?? Future<void>.value());
     api.close();
     pluginMarket.close();
     super.dispose();

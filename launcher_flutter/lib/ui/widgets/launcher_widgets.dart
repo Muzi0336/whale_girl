@@ -1,9 +1,137 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/config/launcher_ui_config.dart';
 import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
 import '../tokens/launcher_tokens.dart';
 import '../../app/launcher_theme.dart' show LauncherTheme;
+
+/// Saves only user edits; loading values into controllers never marks a form dirty.
+class AutoSaveForm extends StatefulWidget {
+  const AutoSaveForm({super.key, required this.save, required this.child});
+  final Future<void> Function() save;
+  final Widget child;
+  static final Set<AutoSaveFormState> _forms = {};
+  static Future<bool> flushAll() async {
+    for (final form in _forms.toList()) {
+      await form.flush();
+    }
+    return _forms.every((form) => !form.hasPendingChanges);
+  }
+
+  static AutoSaveFormState? of(BuildContext context) =>
+      context.findAncestorStateOfType<AutoSaveFormState>();
+  @override
+  State<AutoSaveForm> createState() => AutoSaveFormState();
+}
+
+class AutoSaveFormState extends State<AutoSaveForm> {
+  @override
+  void initState() {
+    super.initState();
+    AutoSaveForm._forms.add(this);
+  }
+
+  Timer? _timer;
+  int _revision = 0;
+  int _savedRevision = 0;
+  Future<void>? _pending;
+  Object? error;
+  bool get hasPendingChanges => _revision != _savedRevision;
+
+  void changed({bool immediate = false}) {
+    _revision++;
+    _timer?.cancel();
+    _timer =
+        Timer(immediate ? Duration.zero : const Duration(seconds: 3), flush);
+  }
+
+  Future<void> flush() {
+    _timer?.cancel();
+    if (_pending != null) return _pending!;
+    if (!hasPendingChanges) return Future<void>.value();
+    final complete = Completer<void>();
+    _pending = complete.future;
+    () async {
+      try {
+        while (hasPendingChanges) {
+          final revision = _revision;
+          await widget.save();
+          _savedRevision = revision;
+          error = null;
+        }
+      } catch (failure) {
+        // Keep the revision dirty: an explicit retry or the next edit retries it.
+        error = failure;
+      } finally {
+        _pending = null;
+        if (mounted) setState(() {});
+        complete.complete();
+      }
+    }();
+    return complete.future;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    AutoSaveForm._forms.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => error == null
+      ? widget.child
+      : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            widget.child,
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 8, runSpacing: 6, children: [
+                Small('尚未保存：$error',
+                    color: LauncherTheme.of(context).colors.bad),
+                LauncherButton('重试保存', onPressed: () {
+                  flush();
+                }),
+              ]),
+            ),
+          ],
+        );
+}
+
+class ResponsiveColumns extends StatelessWidget {
+  const ResponsiveColumns(
+      {super.key,
+      required this.children,
+      this.breakpoint = 700,
+      this.crossAxisAlignment = CrossAxisAlignment.start});
+  final List<Widget> children;
+  final double breakpoint;
+  final CrossAxisAlignment crossAxisAlignment;
+  @override
+  Widget build(BuildContext context) =>
+      LayoutBuilder(builder: (context, constraints) {
+        if (constraints.maxWidth >= breakpoint) {
+          return Row(
+              crossAxisAlignment: crossAxisAlignment, children: children);
+        }
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final child in children)
+                Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: child is Expanded
+                        ? child.child
+                        : child is SizedBox && child.child != null
+                            ? child.child!
+                            : child),
+            ]);
+      });
+}
 
 class H1 extends StatelessWidget {
   const H1(this.text, {super.key, this.color, this.maxLines});
@@ -349,22 +477,61 @@ class LauncherField extends StatelessWidget {
           Label(label!),
           const SizedBox(height: 7),
         ],
-        TextField(
-          controller: controller,
-          obscureText: obscure,
-          maxLines: obscure ? 1 : maxLines,
-          minLines: obscure ? 1 : minLines,
-          onChanged: onChanged,
-          keyboardType: keyboardType,
-          style: TextStyle(
-            color: LauncherTheme.of(context).colors.text,
-            fontSize: LauncherTokens.field,
-          ),
-          decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
-        ),
+        Focus(
+            onFocusChange: (focused) {
+              if (!focused) AutoSaveForm.of(context)?.flush();
+            },
+            child: TextField(
+              controller: controller,
+              obscureText: obscure,
+              maxLines: obscure ? 1 : maxLines,
+              minLines: obscure ? 1 : minLines,
+              onChanged: (value) {
+                onChanged?.call(value);
+                AutoSaveForm.of(context)?.changed();
+              },
+              keyboardType: keyboardType,
+              style: TextStyle(
+                color: LauncherTheme.of(context).colors.text,
+                fontSize: LauncherTokens.field,
+              ),
+              decoration: InputDecoration(hintText: hint, suffixIcon: suffix),
+            )),
       ],
     );
   }
+}
+
+/// WPF editable model ComboBox: candidates and arbitrary typed model IDs.
+class LauncherModelField extends StatelessWidget {
+  const LauncherModelField(
+      {super.key,
+      required this.controller,
+      required this.candidates,
+      this.onChanged});
+  final TextEditingController controller;
+  final List<String> candidates;
+  final ValueChanged<String>? onChanged;
+  @override
+  Widget build(BuildContext context) => LauncherField(
+      controller: controller,
+      hint: '选择或直接输入模型 ID',
+      onChanged: onChanged,
+      suffix: candidates.isEmpty
+          ? null
+          : PopupMenuButton<String>(
+              tooltip: '选择模型',
+              onSelected: (value) {
+                controller.text = value;
+                onChanged?.call(value);
+                AutoSaveForm.of(context)?.changed(immediate: true);
+              },
+              itemBuilder: (_) => [
+                for (final value in candidates)
+                  PopupMenuItem(value: value, child: Text(value))
+              ],
+              icon: const Icon(Icons.arrow_drop_down),
+            ));
 }
 
 class LauncherCheckbox extends StatelessWidget {
@@ -387,7 +554,12 @@ class LauncherCheckbox extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: InkWell(
-        onTap: enabled ? () => onChanged?.call(!value) : null,
+        onTap: enabled && onChanged != null
+            ? () {
+                onChanged!(!value);
+                AutoSaveForm.of(context)?.changed(immediate: true);
+              }
+            : null,
         borderRadius: BorderRadius.circular(6),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
@@ -423,6 +595,7 @@ class LauncherCombo extends StatelessWidget {
     required this.onChanged,
     this.width,
     this.enabled = true,
+    this.autoSave = true,
   });
 
   final String value;
@@ -430,6 +603,7 @@ class LauncherCombo extends StatelessWidget {
   final ValueChanged<String?>? onChanged;
   final double? width;
   final bool enabled;
+  final bool autoSave;
 
   @override
   Widget build(BuildContext context) {
@@ -454,7 +628,14 @@ class LauncherCombo extends StatelessWidget {
                     child: Text(item, overflow: TextOverflow.ellipsis),
                   ))
               .toList(),
-          onChanged: enabled ? onChanged : null,
+          onChanged: enabled && onChanged != null
+              ? (value) {
+                  onChanged!(value);
+                  if (autoSave) {
+                    AutoSaveForm.of(context)?.changed(immediate: true);
+                  }
+                }
+              : null,
         ),
       ),
     );
@@ -487,6 +668,7 @@ class _LauncherExpanderState extends State<LauncherExpander> {
     final c = LauncherTheme.of(context).colors;
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         InkWell(
           onTap: () => setState(() => _open = !_open),
@@ -548,36 +730,84 @@ class PageHeader extends StatelessWidget {
         ],
       ],
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final stackActions = actions.isNotEmpty && constraints.maxWidth < 920;
-        if (stackActions) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              heading,
-              const SizedBox(height: 12),
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 8,
-                runSpacing: 8,
-                children: actions,
-              ),
-            ],
-          );
-        }
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(child: heading),
-            if (actions.isNotEmpty) ...<Widget>[
-              const SizedBox(width: 16),
-              Wrap(spacing: 8, runSpacing: 8, children: actions),
-            ],
-          ],
-        );
-      },
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final tokens = LauncherTheme.of(context).tokens;
+      double widthOf(Widget action) {
+        if (action is! LauncherButton) return 190;
+        final painter = TextPainter(
+          text: TextSpan(
+              text: action.showLabel ? action.label : '',
+              style: DefaultTextStyle.of(context).style.copyWith(
+                  fontSize: LauncherTokens.control,
+                  fontWeight: FontWeight.w600)),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final padding = action.padding ??
+            (action.kind == LauncherButtonKind.top
+                ? LauncherTokens.padTopButton
+                : action.kind == LauncherButtonKind.primary
+                    ? LauncherTokens.padPrimary
+                    : LauncherTokens.padGhost);
+        final width = painter.width +
+            _scalePadding(padding, tokens)
+                .resolve(Directionality.of(context))
+                .horizontal +
+            (action.icon == null ? 0 : 21) +
+            2;
+        return width < (action.minWidth ?? 0) ? action.minWidth! : width;
+      }
+
+      final available = constraints.maxWidth - 100;
+      final total =
+          actions.fold<double>(0, (sum, action) => sum + widthOf(action) + 8);
+      final overflow = total > available && actions.length > 1;
+      final primary = actions
+              .whereType<LauncherButton>()
+              .where((a) => a.kind == LauncherButtonKind.primary)
+              .firstOrNull ??
+          actions.whereType<LauncherButton>().firstOrNull;
+      final visible = !overflow
+          ? actions
+          : <Widget>[
+              if (primary != null && widthOf(primary) + 80 <= available)
+                primary,
+            ];
+      final hidden = actions.where((a) => !visible.contains(a)).toList();
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(child: heading),
+          if (actions.isNotEmpty) const SizedBox(width: 12),
+          for (final action in visible)
+            Padding(padding: const EdgeInsets.only(left: 8), child: action),
+          if (hidden.isNotEmpty)
+            PopupMenuButton<int>(
+              tooltip: '更多操作',
+              onSelected: (index) {
+                final action = hidden[index];
+                if (action is LauncherButton) action.onPressed?.call();
+              },
+              itemBuilder: (context) => <PopupMenuEntry<int>>[
+                for (var i = 0; i < hidden.length; i++)
+                  if (hidden[i] case final LauncherButton action)
+                    PopupMenuItem<int>(
+                        value: i,
+                        enabled: action.onPressed != null,
+                        child: Text(action.label))
+                  else
+                    PopupMenuItem<int>(enabled: true, child: hidden[i]),
+              ],
+              child: const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 7, 0, 7),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('更多'),
+                    Icon(Icons.arrow_drop_down, size: 18),
+                  ])),
+            ),
+        ],
+      );
+    });
   }
 }
 
@@ -638,21 +868,36 @@ class StatusCard extends StatelessWidget {
   }
 }
 
-class PageScroll extends StatelessWidget {
+class PageScroll extends StatefulWidget {
   const PageScroll({super.key, required this.child, this.padding});
   final Widget child;
   final EdgeInsetsGeometry? padding;
+  @override
+  State<PageScroll> createState() => _PageScrollState();
+}
+
+class _PageScrollState extends State<PageScroll> {
+  final _scroll = ScrollController();
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = LauncherTheme.of(context).tokens;
     return Scrollbar(
+      controller: _scroll,
       child: SingleChildScrollView(
+        controller: _scroll,
         padding: _scalePadding(
-          padding ?? LauncherTokens.pagePadding,
-          tokens,
-        ),
-        child: child,
+            widget.padding ??
+                (MediaQuery.sizeOf(context).width <= 600
+                    ? const EdgeInsets.fromLTRB(12, 16, 12, 16)
+                    : LauncherTokens.pagePadding),
+            tokens),
+        child: widget.child,
       ),
     );
   }
@@ -674,28 +919,108 @@ class FieldRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        SizedBox(
-          width: width ?? 118,
-          child: Padding(
-            padding: const EdgeInsets.only(top: 9),
-            child: Label(label),
-          ),
-        ),
-        Expanded(child: child),
-        if (note != null) ...<Widget>[
-          const SizedBox(width: 12),
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxWidth < 420) {
+        return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Label(label),
+              const SizedBox(height: 6),
+              child,
+              if (note != null) Small(note!),
+            ]);
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
           SizedBox(
-            width: 140,
+            width: width ?? 118,
             child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Small(note!),
+              padding: const EdgeInsets.only(top: 9),
+              child: Label(label),
             ),
           ),
+          Expanded(child: child),
+          if (note != null) ...<Widget>[
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 140,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Small(note!),
+              ),
+            ),
+          ],
         ],
-      ],
+      );
+    });
+  }
+}
+
+/// Opaque modal surface with a bounded, independently scrolling body.
+/// Actions stay outside the body so long documents cannot hide confirmation.
+class LauncherDialog extends StatelessWidget {
+  const LauncherDialog(
+      {super.key,
+      this.title,
+      required this.child,
+      this.actions = const [],
+      this.width = 620,
+      this.scrollable = true,
+      this.danger = false});
+  final Widget? title;
+  final Widget child;
+  final List<Widget> actions;
+  final double width;
+  final bool scrollable;
+  final bool danger;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = LauncherTheme.of(context);
+    final colors = theme.colors;
+    final surface =
+        (danger ? colors.popupBg : theme.tokens.dialogSurface ?? colors.popupBg)
+            .withValues(alpha: 1);
+    final border = danger
+        ? colors.cardBorder
+        : theme.tokens.dialogBorder ?? colors.cardBorder;
+    final available = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom -
+        32;
+    return Dialog(
+      backgroundColor: surface,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+          side: BorderSide(color: border),
+          borderRadius: BorderRadius.circular(theme.tokens.dialogCornerBase)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+            maxWidth: width, maxHeight: available.clamp(120, double.infinity)),
+        child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (title != null) ...[title!, const SizedBox(height: 12)],
+                  Flexible(
+                      fit: FlexFit.loose,
+                      child: scrollable
+                          ? SingleChildScrollView(primary: false, child: child)
+                          : child),
+                  if (actions.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: actions),
+                  ],
+                ])),
+      ),
     );
   }
 }
@@ -709,54 +1034,29 @@ Future<bool> showAppDialog(
   bool danger = false,
 }) async {
   final c = LauncherTheme.of(context).colors;
-  final tokens = LauncherTheme.of(context).tokens;
-  final themed = !danger;
-  final surface = themed ? tokens.dialogSurface ?? c.popupBg : c.popupBg;
-  final border = themed ? tokens.dialogBorder ?? c.cardBorder : c.cardBorder;
   final result = await showDialog<bool>(
     context: context,
+    barrierDismissible: false,
     barrierColor: Colors.black.withValues(alpha: 0.55),
-    builder: (dialogContext) => Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(28),
-      child: Container(
-        width: 460,
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: surface,
-          border: Border.all(color: border),
-          borderRadius: BorderRadius.circular(tokens.dialogCornerBase),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            H2(title),
-            const SizedBox(height: 12),
-            SelectableText(
-              body,
-              style: TextStyle(
-                  color: c.text2, fontSize: LauncherTokens.body, height: 1.55),
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                LauncherButton(cancel,
-                    onPressed: () => Navigator.pop(dialogContext, false)),
-                const SizedBox(width: 8),
-                LauncherButton(
-                  confirm,
+    builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: LauncherDialog(
+            width: 460,
+            danger: danger,
+            title: H2(title),
+            actions: [
+              LauncherButton(cancel,
+                  onPressed: () => Navigator.pop(dialogContext, false)),
+              LauncherButton(confirm,
                   kind: LauncherButtonKind.primary,
                   danger: danger,
-                  onPressed: () => Navigator.pop(dialogContext, true),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    ),
+                  onPressed: () => Navigator.pop(dialogContext, true)),
+            ],
+            child: SelectableText(body,
+                style: TextStyle(
+                    color: c.text2,
+                    fontSize: LauncherTokens.body,
+                    height: 1.55)))),
   );
   return result ?? false;
 }
@@ -798,4 +1098,57 @@ List<Shadow>? _textHalo(BuildContext context, Color color) {
           : Colors.white.withValues(alpha: 0.36),
     ),
   ];
+}
+
+Future<String?> showAppPrompt(
+  BuildContext context, {
+  required String title,
+  required String label,
+  String initial = '',
+  int maxLength = 80,
+}) =>
+    showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _AppPromptDialog(
+            title: title,
+            label: label,
+            initial: initial,
+            maxLength: maxLength));
+
+class _AppPromptDialog extends StatefulWidget {
+  const _AppPromptDialog(
+      {required this.title,
+      required this.label,
+      required this.initial,
+      required this.maxLength});
+  final String title, label, initial;
+  final int maxLength;
+  @override
+  State<_AppPromptDialog> createState() => _AppPromptDialogState();
+}
+
+class _AppPromptDialogState extends State<_AppPromptDialog> {
+  late final _editor = TextEditingController(text: widget.initial);
+  @override
+  void dispose() {
+    _editor.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LauncherDialog(
+      width: 460,
+      title: H2(widget.title),
+      actions: [
+        LauncherButton('取消', onPressed: () => Navigator.pop(context)),
+        LauncherButton('确定',
+            kind: LauncherButtonKind.primary,
+            onPressed: () => Navigator.pop(context, _editor.text.trim())),
+      ],
+      child: TextField(
+          controller: _editor,
+          autofocus: true,
+          maxLength: widget.maxLength,
+          decoration: InputDecoration(labelText: widget.label)));
 }

@@ -45,3 +45,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Native adapter build intermediates
+/platform/**/bin/
+/platform/**/obj/
+
+# Dart sources are not runtime user data
+!/lib/data/
+!/lib/data/**

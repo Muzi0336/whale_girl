@@ -58,6 +58,7 @@ class LauncherRuntimeSnapshot {
     this.bridgeListener = false,
     this.bridgeWechatPid = 0,
     this.error = '',
+    this.lastUsage,
   });
 
   final bool nodeUp;
@@ -79,6 +80,7 @@ class LauncherRuntimeSnapshot {
   final bool bridgeListener;
   final int bridgeWechatPid;
   final String error;
+  final Map<String, dynamic>? lastUsage;
 
   String get nodeLabel => !nodeUp
       ? '未启动'
@@ -111,6 +113,9 @@ class LauncherRuntimeSnapshot {
       bridge['lastSeenSec'] ?? bridgeFromGateway['lastSeenSec'],
     );
     return LauncherRuntimeSnapshot(
+      lastUsage: obj(json['budget'])['lastUsage'] is Map<String, dynamic>
+          ? obj(json['budget'])['lastUsage'] as Map<String, dynamic>
+          : null,
       nodeUp: boolOf(json['nodeUp']) || nodeOk || boolOf(probe['ok']),
       nodeReady: boolOf(json['nodeReady']) || nodeOk || boolOf(probe['ready']),
       externalNode: boolOf(json['externalNode']),
@@ -144,10 +149,32 @@ class LauncherApi {
   LauncherApi({
     this.baseUrl = 'http://127.0.0.1:8787',
     http.Client? client,
+    this.localRead,
+    this.localWrite,
   }) : _client = client ?? http.Client();
 
   final String baseUrl;
   final http.Client _client;
+  final Future<Map<String, dynamic>?> Function(String path)? localRead;
+  final Future<Map<String, dynamic>?> Function(String path, Object? body)?
+      localWrite;
+
+  Future<LauncherApiResult> _offline(
+      String path, Object? body, bool write) async {
+    Map<String, dynamic>? data;
+    try {
+      data = write
+          ? await localWrite?.call(path, body)
+          : await localRead?.call(path);
+    } catch (error) {
+      throw LauncherApiException('本地配置操作失败：$error', code: 'local');
+    }
+    if (data == null) {
+      throw const LauncherApiException(refusedText, code: 'refused');
+    }
+    return LauncherApiResult(
+        ok: data['ok'] == true, data: data, error: data['error'] as String?);
+  }
 
   static const timeoutText = '内核没响应（可能正在整理图库），等几秒再试；别重复上传。';
   static const refusedText = '内核没在运行（连接被拒绝）。先点顶栏「启动」，或者直接在分类文件夹里拖图片。';
@@ -165,9 +192,9 @@ class LauncherApi {
     } on TimeoutException {
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
-      throw const LauncherApiException(refusedText, code: 'refused');
+      return _offline(path, null, false);
     } on http.ClientException {
-      throw const LauncherApiException(refusedText, code: 'refused');
+      return _offline(path, null, false);
     }
   }
 
@@ -191,9 +218,9 @@ class LauncherApi {
     } on TimeoutException {
       throw const LauncherApiException(timeoutText, code: 'timeout');
     } on SocketException {
-      throw const LauncherApiException(refusedText, code: 'refused');
+      return _offline(path, body, true);
     } on http.ClientException {
-      throw const LauncherApiException(refusedText, code: 'refused');
+      return _offline(path, body, true);
     }
   }
 

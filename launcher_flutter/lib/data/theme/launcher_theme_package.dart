@@ -657,7 +657,7 @@ LauncherColors applyThemePackage(
     hover: _keepAlpha(_blend(surface, accent, 0.10), base.hover),
     fieldBg: _keepAlpha(field, base.fieldBg),
     fieldBorder: _keepAlpha(border, base.fieldBorder),
-    popupBg: _keepAlpha(surface, base.popupBg),
+    popupBg: surface.withValues(alpha: 1),
     chipBg: _keepAlpha(_blend(surface, background, 0.35), base.chipBg),
     surface3: _keepAlpha(_blend(surface, background, 0.15), base.surface3),
     topButtonHover: base.topButtonHover,

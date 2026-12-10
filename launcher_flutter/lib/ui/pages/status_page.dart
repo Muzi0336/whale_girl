@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
+import 'package:path/path.dart' as p;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +24,9 @@ class _StatusPageState extends State<StatusPage> {
   bool _loading = true;
   String? _error;
   Timer? _timer;
+  Map<String, dynamic> _host = {};
+  String? _hostError;
+  String _careText = '主动搭话  —';
 
   LauncherAppController get c => widget.controller;
 
@@ -29,14 +34,159 @@ class _StatusPageState extends State<StatusPage> {
   void initState() {
     super.initState();
     _refreshRecent();
-    _timer = Timer.periodic(
-        const Duration(seconds: 5), (_) => _refreshRecent(silent: true));
+    _refreshHost();
+    _refreshCare();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _refreshRecent(silent: true);
+      _refreshHost();
+      _refreshCare();
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _refreshCare() async {
+    if (!c.snapshot.nodeUp) return;
+    try {
+      final file = File(p.join(c.platform.dataDirectory, 'care-state.json'));
+      final raw = await file.exists()
+          ? jsonDecode(await file.readAsString())
+          : <String, dynamic>{};
+      final state = raw is Map ? raw : <String, dynamic>{};
+      final now = DateTime.now();
+      final day =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final count = state['day'] == day ? state['count'] ?? 0 : 0;
+      final last = state['lastTs'] is num
+          ? ((state['lastTs'] as num) * 1000).round()
+          : 0;
+      final result =
+          await c.api.get('/api/care/due?last=$last&sentToday=$count');
+      if (!result.ok) return;
+      final data = result.data;
+      const reasons = {
+        'disabled': '已关闭',
+        'out_of_window': '现在不在时间窗里',
+        'daily_limit': '今日次数已用完',
+        'quiet': '等待会话安静',
+        'no_target': '暂无可发言对象'
+      };
+      if (mounted) {
+        setState(() => _careText = data['reason'] == 'disabled'
+            ? '主动搭话  已关闭'
+            : '主动搭话  今天 $count 次 · ${data['due'] == true ? '现在就该来一句了' : (data['waitMinutes'] is num && (data['waitMinutes'] as num) > 0) ? '下次约 ${data['waitMinutes']} 分后' : reasons[data['reason']] ?? data['reason'] ?? '等待调度'}');
+      }
+    } catch (_) {/* Missing status is displayed as unknown. */}
+  }
+
+  String _usageText() {
+    final usage = c.snapshot.lastUsage;
+    if (usage == null) return '本轮用量  —（还没调用过真实模型）';
+    final hit = usage['hitRate'] as num? ?? 0;
+    final ratio = usage['ratio'] as num? ?? 0;
+    final cost = usage['cost'];
+    final price = cost is Map && cost['cny'] is num
+        ? ' · ¥${(cost['cny'] as num).toStringAsFixed(5)}'
+        : '';
+    return '本轮用量  命中 ${usage['cacheHitTokens']} / 输入 ${usage['promptTokens']}（${(hit * 100).toStringAsFixed(1)}%）/ 输出 ${usage['completionTokens']}'
+        ' · 估算 ${usage['estimatedPromptTokens']}（${(ratio * 100).toStringAsFixed(1)}%）$price';
+  }
+
+  Future<void> _refreshHost() async {
+    try {
+      final state = await c.platform.hostControl.load();
+      if (mounted) {
+        setState(() {
+          _host = state;
+          _hostError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _hostError = '$error');
+    }
+  }
+
+  Future<void> _hostUpdate(String key, dynamic value) async {
+    try {
+      final state = await c.platform.hostControl.update(key, value);
+      if (mounted) {
+        setState(() {
+          _host = state;
+          _hostError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _hostError = '$error');
+    }
+  }
+
+  Widget _hostControls() {
+    final supported = c.platform.hostControl.supported &&
+        _host.isNotEmpty &&
+        _hostError == null;
+    final block = '${_host['displayOffBlockedReason'] ?? ''}';
+    const modes = {'off': '关', 'system': '防睡眠', 'display': '防关屏'};
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Small(_host['unavailable']?.toString() ??
+          '会话 ${_host['sessionId'] ?? '—'} · ${_host['locked'] == true ? '已锁定' : '桌面可用'} · 空闲 ${_host['idleSeconds'] ?? '—'} 秒'),
+      if (_hostError != null) Small('主机状态读取失败：$_hostError'),
+      if (block.isNotEmpty) Small(block),
+      const SizedBox(height: 10),
+      Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Label('保活'),
+            LauncherCombo(
+                width: 100,
+                value: modes[_host['keepAwake']] ?? '关',
+                items: modes.values.toList(),
+                enabled: supported,
+                onChanged: (value) => _hostUpdate('keepAwake',
+                    modes.entries.firstWhere((e) => e.value == value).key)),
+            LauncherButton('关闭屏幕',
+                onPressed: supported &&
+                        block.isEmpty &&
+                        _host['displayControl'] == true &&
+                        _host['keepAwake'] != 'display'
+                    ? () async {
+                        try {
+                          await c.platform.hostControl.displayOff();
+                        } catch (error) {
+                          if (mounted) setState(() => _hostError = '$error');
+                        }
+                      }
+                    : null),
+            LauncherCheckbox(
+                value: _host['remoteProcessLaunch'] == true,
+                label: '允许手机启动内核',
+                enabled: supported &&
+                    c.phoneControlReady &&
+                    _host['standardUser'] == true,
+                onChanged: (value) =>
+                    _hostUpdate('remoteProcessLaunch', value)),
+            LauncherCheckbox(
+                value: _host['autoStart'] == true,
+                label: '开机自启',
+                enabled: supported,
+                onChanged: (value) => _hostUpdate('autoStart', value)),
+            LauncherCheckbox(
+                value: _host['displayControl'] == true,
+                label: '允许远程开关屏幕',
+                enabled: supported && c.phoneControlReady && block.isEmpty,
+                onChanged: (value) => _hostUpdate('displayControl', value)),
+            LauncherButton('?',
+                onPressed: () =>
+                    c.platform.openPath('https://bot.zyyc.cc/#phone-control')),
+          ]),
+      const SizedBox(height: 6),
+      if (!c.phoneControlReady) const Small('手机控制通道未就绪，远程选项暂不可修改。'),
+    ]);
   }
 
   Future<void> _refreshRecent({bool silent = false}) async {
@@ -112,7 +262,7 @@ class _StatusPageState extends State<StatusPage> {
                   meta: snap.wechatOnline ? '桥接已识别账号窗口' : '等待桥接识别',
                 ),
               ];
-              if (constraints.maxWidth < 760) {
+              if (MediaQuery.sizeOf(context).width <= 600) {
                 return Column(
                   children: <Widget>[
                     for (var i = 0; i < cards.length; i++) ...<Widget>[
@@ -204,16 +354,16 @@ class _StatusPageState extends State<StatusPage> {
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
             child: LauncherExpander(
               title: '用量与主动搭话',
+              initiallyExpanded: true,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   ValueText(
                       '本次运行  ${snap.nodeUp ? _shortUptime(snap.uptimeSeconds) : '—'}'),
                   const SizedBox(height: 7),
-                  Row(children: <Widget>[
-                    Expanded(child: Small('本轮用量  —')),
-                    Expanded(child: Small('主动搭话  —')),
-                  ]),
+                  Small(_usageText()),
+                  const SizedBox(height: 6),
+                  Small(_careText),
                 ],
               ),
             ),
@@ -223,22 +373,8 @@ class _StatusPageState extends State<StatusPage> {
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
             child: LauncherExpander(
               title: '主机与远程控制',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  ValueText(
-                      '会话  ${Platform.isWindows ? 'Windows 桌面' : Platform.operatingSystem}'),
-                  const SizedBox(height: 5),
-                  Small('保活、关闭屏幕与远程操作沿用原启动器平台适配。'),
-                  const SizedBox(height: 10),
-                  Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
-                    LauncherButton('打开数据目录', onPressed: c.openDataDirectory),
-                    LauncherButton('诊断',
-                        onPressed: () =>
-                            c.selectPage(LauncherPage.diagnostics)),
-                  ]),
-                ],
-              ),
+              initiallyExpanded: true,
+              child: _hostControls(),
             ),
           ),
         ],

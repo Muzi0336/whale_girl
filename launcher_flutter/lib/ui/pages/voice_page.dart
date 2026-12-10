@@ -1,28 +1,35 @@
 import 'package:material_ui/material_ui.dart';
-
 import '../../app/launcher_controller.dart';
-import '../../app/launcher_theme.dart';
-import '../../data/api/launcher_api.dart';
+import '../../platform/voice_host.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
 class VoicePage extends StatefulWidget {
   const VoicePage({super.key, required this.controller});
   final LauncherAppController controller;
-
   @override
   State<VoicePage> createState() => _VoicePageState();
 }
 
 class _VoicePageState extends State<VoicePage> {
-  bool _enabled = false;
-  bool _testRunning = false;
-  String _provider = '跟随聊天服务';
-  String _voice = '默认音色';
-  String _soundCard = '系统默认';
-  String _shortcut = 'Ctrl+Alt+V';
-  String _status = '语音发送当前关闭。';
-
-  LauncherAppController get c => widget.controller;
+  late final host = VoiceHost(widget.controller.platform.rootDirectory);
+  final _key = TextEditingController();
+  final _model = TextEditingController();
+  final _voice = TextEditingController();
+  final _instructions = TextEditingController();
+  final _hotkey = TextEditingController();
+  final _timeout = TextEditingController();
+  final _probability = TextEditingController();
+  final _search = TextEditingController();
+  Map<String, dynamic> _settings = {};
+  List<Map<String, dynamic>> _providers = [],
+      _devices = [],
+      _models = [],
+      _voices = [];
+  bool _loading = true, _busy = false;
+  String _status = '正在读取语音配置…';
+  String get provider => '${_settings['Provider'] ?? 'breezeblue'}';
+  Map<String, dynamic>? get providerInfo =>
+      _providers.where((p) => p['Id'] == provider).firstOrNull;
 
   @override
   void initState() {
@@ -30,207 +37,303 @@ class _VoicePageState extends State<VoicePage> {
     _load();
   }
 
+  @override
+  void dispose() {
+    for (final editor in [
+      _key,
+      _model,
+      _voice,
+      _instructions,
+      _hotkey,
+      _timeout,
+      _probability,
+      _search
+    ]) {
+      editor.dispose();
+    }
+    super.dispose();
+  }
+
+  List<Map<String, dynamic>> _maps(dynamic raw) =>
+      raw is List ? raw.whereType<Map<String, dynamic>>().toList() : [];
+
   Future<void> _load() async {
     try {
-      final data = await c.api.config();
-      final voice = data['voiceSend'] is Map<String, dynamic>
-          ? data['voiceSend'] as Map<String, dynamic>
-          : data;
+      final result = await host.call('load');
       if (!mounted) return;
       setState(() {
-        _enabled = voice['enabled'] == true;
-        _provider = '${voice['provider'] ?? _provider}';
-        _voice = '${voice['voice'] ?? _voice}';
-        _soundCard = '${voice['soundCard'] ?? _soundCard}';
-        _shortcut = '${voice['shortcut'] ?? _shortcut}';
-        _status = _enabled ? '等待下一次语音任务。' : '语音发送当前关闭。';
+        _settings = Map<String, dynamic>.from(result['settings'] as Map);
+        _providers = _maps(result['providers']);
+        _devices = _maps(result['devices']);
+        _model.text = '${_settings['Model'] ?? ''}';
+        _voice.text = '${_settings['Voice'] ?? ''}';
+        _instructions.text = '${_settings['Instructions'] ?? ''}';
+        _hotkey.text = '${_settings['RecordingHotkey'] ?? 'Ctrl+Alt'}';
+        _timeout.text = '${_settings['SynthTimeoutSec'] ?? 85}';
+        _probability.text = '${_settings['Probability'] ?? 25}';
+        _loading = false;
+        _status = '配置已读取。修改后三秒或失去焦点自动保存。';
       });
-    } on LauncherApiException catch (error) {
-      if (mounted) setState(() => _status = '读取语音设置失败：${error.message}');
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _status = '$error';
+        });
+      }
     }
+  }
+
+  Map<String, dynamic> _snapshot() {
+    final chance = double.tryParse(_probability.text);
+    final timeout = double.tryParse(_timeout.text);
+    if (chance == null || !chance.isFinite || chance < 0 || chance > 100) {
+      throw const FormatException('概率须为 0～100');
+    }
+    if (timeout == null || !timeout.isFinite || timeout < 15 || timeout > 180) {
+      throw const FormatException('合成超时须为 15～180 秒');
+    }
+    return {
+      ..._settings,
+      'Model': _model.text.trim(),
+      'Voice': _voice.text.trim(),
+      'Instructions': _instructions.text.trim(),
+      'RecordingHotkey': _hotkey.text.trim(),
+      'Probability': chance,
+      'SynthTimeoutSec': timeout
+    };
   }
 
   Future<void> _save() async {
-    final ok = await c.savePatch(<String, dynamic>{
-      'voiceSend.enabled': _enabled,
-      'voiceSend.provider': _provider,
-      'voiceSend.voice': _voice,
-      'voiceSend.soundCard': _soundCard,
-      'voiceSend.shortcut': _shortcut,
-    }, done: '语音发送设置已保存');
-    if (mounted) setState(() => _status = ok ? '已保存。' : c.statusText);
-  }
-
-  Future<void> _test() async {
-    setState(() {
-      _testRunning = true;
-      _status = '正在准备测试语音…';
-    });
+    if (_loading || !host.supported || _settings.isEmpty) return;
+    final snapshot = _snapshot();
+    final key = _key.text;
     try {
-      final result = await c.api.post(
-          '/api/features',
-          <String, dynamic>{
-            'action': 'voice-test',
-            'provider': _provider,
-            'voice': _voice,
-            'soundCard': _soundCard,
-          },
-          timeoutSeconds: 45);
-      if (!mounted) return;
-      setState(() {
-        _testRunning = false;
-        _status = result.ok ? '测试语音已进入发送队列。' : '测试失败：${result.error ?? '未知错误'}';
-      });
-    } on LauncherApiException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _testRunning = false;
-        _status = '测试失败：${error.message}';
-      });
+      await host.call('save', {'settings': snapshot, 'key': key});
+      if (mounted) {
+        setState(() {
+          if (_key.text == key) _key.clear();
+          _status = '语音发送设置已保存。';
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = '保存失败：$error');
+      rethrow;
     }
   }
 
+  Future<void> _action(String action) async {
+    if (_busy) return;
+    if (action == 'test') {
+      if (!await showAppDialog(context,
+          title: '发送测试语音',
+          body: '将保存配置并向文件传输助手发送真实语音。请确认微信与桥接已启动，录音时不要切换会话。',
+          confirm: '发送测试')) {
+        return;
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _busy = true;
+        _status = '正在执行…';
+      });
+    }
+    try {
+      if (action == 'test') await _save();
+      final result = await host.call(action, {
+        'provider': provider,
+        'key': _key.text,
+        'model': _model.text,
+        'search': _search.text
+      });
+      if (!mounted) return;
+      setState(() {
+        if (action == 'models') _models = _maps(result['choices']);
+        if (action == 'voices') _voices = _maps(result['choices']);
+        _status = '${result['message'] ?? '读取成功'}';
+      });
+    } catch (error) {
+      if (mounted) setState(() => _status = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _changeProvider(String? label) {
+    if (label == null) return;
+    final next = _providers.firstWhere((p) => p['Name'] == label);
+    final profiles =
+        Map<String, dynamic>.from((_settings['Profiles'] as Map?) ?? {});
+    profiles[provider] = {
+      'Model': _model.text,
+      'Voice': _voice.text,
+      'Instructions': _instructions.text
+    };
+    final profile = profiles[next['Id']] ?? next['defaults'];
+    setState(() {
+      _settings['Profiles'] = profiles;
+      _settings['Provider'] = next['Id'];
+      _key.clear();
+      _models = [];
+      _voices = [];
+      if (profile is Map) {
+        _model.text = '${profile['Model'] ?? ''}';
+        _voice.text = '${profile['Voice'] ?? ''}';
+        _instructions.text = '${profile['Instructions'] ?? ''}';
+      }
+    });
+  }
+
+  Widget _choices(String label, List<Map<String, dynamic>> options,
+          TextEditingController editor) =>
+      FieldRow(
+          label: label,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (options.isNotEmpty)
+              LauncherCombo(
+                  value: options
+                          .where((e) => e['Id'] == editor.text)
+                          .map((e) => '${e['Name']}（${e['Id']}）')
+                          .firstOrNull ??
+                      '',
+                  items:
+                      options.map((e) => '${e['Name']}（${e['Id']}）').toList(),
+                  onChanged: (value) {
+                    final picked = options
+                        .firstWhere((e) => '${e['Name']}（${e['Id']}）' == value);
+                    setState(() => editor.text = '${picked['Id']}');
+                  }),
+            LauncherField(controller: editor, hint: '$label ID'),
+          ]));
+
   @override
-  Widget build(BuildContext context) {
-    final colors = LauncherTheme.of(context).colors;
-    return PageScroll(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          PageHeader(
+  Widget build(BuildContext context) => AutoSaveForm(
+      save: _save,
+      child: PageScroll(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader(
             title: '语音发送',
-            actions: <Widget>[
-              LauncherButton('⟳ 刷新', icon: Icons.refresh, onPressed: _load)
-            ],
-          ),
+            actions: [LauncherButton('刷新', onPressed: _busy ? null : _load)]),
+        const SizedBox(height: 12),
+        Small(_status),
+        const SizedBox(height: 12),
+        if (_loading) const LinearProgressIndicator(),
+        if (!_loading && _settings.isNotEmpty) ...[
+          LauncherCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                const H2('语音发送（实验性）'),
+                const SizedBox(height: 8),
+                LauncherCheckbox(
+                    value: _settings['Enabled'] == true,
+                    label: '启用语音发送（实验性）',
+                    enabled: host.supported,
+                    onChanged: (value) =>
+                        setState(() => _settings['Enabled'] = value)),
+                const Small('录音需要微信前台和虚拟声卡。失败转文字；已发送的消息不会撤回。'),
+                const SizedBox(height: 10),
+                LauncherField(label: '自动发送概率（%）', controller: _probability),
+                Wrap(spacing: 16, children: [
+                  LauncherCheckbox(
+                      value: _settings['Groups'] == true,
+                      label: '群聊',
+                      onChanged: (v) =>
+                          setState(() => _settings['Groups'] = v)),
+                  LauncherCheckbox(
+                      value: _settings['Private'] == true,
+                      label: '私聊',
+                      onChanged: (v) =>
+                          setState(() => _settings['Private'] = v)),
+                ]),
+                LauncherField(label: '微信录音快捷键', controller: _hotkey),
+                const SizedBox(height: 10),
+                LauncherField(label: '合成超时（秒）', controller: _timeout),
+              ])),
           const SizedBox(height: 12),
           LauncherCard(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  LauncherCheckbox(
-                    value: _enabled,
-                    label: '启用语音发送（实验性）',
-                    onChanged: (value) {
-                      setState(() => _enabled = value);
-                      _save();
-                    },
-                  ),
-                  const SizedBox(height: 6),
-                  const Small(
-                      '把正常回复转成语音，按概率自动发，或者响应对方明确要的语音。关闭开关会立刻停止新的语音任务，已经发出去的消息不会撤回。'),
-                  const SizedBox(height: 6),
-                  const Small('录制并发送语音时，微信需要保持在前台，键盘焦点会切到微信。'),
-                  const SizedBox(height: 4),
-                  if (_status.isNotEmpty) Small(_status, color: colors.text2),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                const H2('模型与音色'),
+                const SizedBox(height: 10),
+                FieldRow(
+                    label: '语音厂商',
+                    child: LauncherCombo(
+                        value: '${providerInfo?['Name'] ?? ''}',
+                        items: _providers.map((p) => '${p['Name']}').toList(),
+                        onChanged: _changeProvider)),
+                const SizedBox(height: 10),
+                LauncherField(
+                    label: '当前厂商 API Key（留空保留）',
+                    controller: _key,
+                    obscure: true),
+                Small(providerInfo?['hasKey'] == true
+                    ? '当前厂商已保存 Key'
+                    : '当前厂商未保存 Key'),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  LauncherButton('打开当前厂商的 Key 页面',
+                      onPressed: () => widget.controller.platform
+                          .openPath('${providerInfo?['KeyUrl']}')),
+                  LauncherButton('测试 API Key 连接',
+                      onPressed: _busy ? null : () => _action('check-key')),
+                  LauncherButton('刷新模型',
+                      onPressed: _busy ? null : () => _action('models')),
+                  LauncherButton('刷新音色',
+                      onPressed: _busy ? null : () => _action('voices')),
                 ]),
-          ),
+                const SizedBox(height: 10),
+                _choices('模型', _models, _model),
+                const SizedBox(height: 10),
+                LauncherField(label: '音色搜索', controller: _search),
+                const SizedBox(height: 10),
+                _choices('音色', _voices, _voice),
+                const SizedBox(height: 10),
+                LauncherField(
+                    label: '语气指令', controller: _instructions, maxLines: 3),
+              ])),
           const SizedBox(height: 12),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 160),
-            opacity: _enabled ? 1 : 0.42,
-            child: IgnorePointer(
-              ignoring: !_enabled,
-              child: Column(children: <Widget>[
-                LauncherCard(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        const H2('声音与设备'),
-                        const SizedBox(height: 14),
-                        _Row(
-                            label: '厂商',
-                            child: LauncherCombo(
-                                value: _provider,
-                                items: const <String>[
-                                  '跟随聊天服务',
-                                  'Edge TTS',
-                                  'Azure',
-                                  'ElevenLabs',
-                                  '自定义'
-                                ],
-                                onChanged: (value) => setState(
-                                    () => _provider = value ?? _provider))),
-                        const SizedBox(height: 12),
-                        _Row(
-                            label: '音色',
-                            child: LauncherCombo(
-                                value: _voice,
-                                items: const <String>[
-                                  '默认音色',
-                                  '晓晓 · 温柔',
-                                  '云希 · 活泼',
-                                  '晓伊 · 少女',
-                                  '自定义 Voice ID'
-                                ],
-                                onChanged: (value) =>
-                                    setState(() => _voice = value ?? _voice))),
-                        const SizedBox(height: 12),
-                        _Row(
-                            label: '声卡',
-                            child: LauncherCombo(
-                                value: _soundCard,
-                                items: const <String>[
-                                  '系统默认',
-                                  'VB-Audio Virtual Cable',
-                                  'Whale Girl 虚拟声卡'
-                                ],
-                                onChanged: (value) => setState(
-                                    () => _soundCard = value ?? _soundCard))),
-                        const SizedBox(height: 12),
-                        _Row(
-                            label: '快捷键',
-                            child: SizedBox(
-                                width: 220,
-                                child: LauncherField(
-                                    controller:
-                                        TextEditingController(text: _shortcut),
-                                    onChanged: (value) => _shortcut = value))),
-                      ]),
-                ),
-                const SizedBox(height: 12),
-                LauncherCard(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        const H2('自动发送与测试'),
-                        const SizedBox(height: 12),
-                        const Small(
-                            '按概率在聊天中主动发送语音；对方明确要求时优先响应。音频设备不可用时会退回文字并写入诊断。'),
-                        const SizedBox(height: 14),
-                        Wrap(spacing: 8, runSpacing: 8, children: <Widget>[
-                          LauncherButton('保存',
-                              kind: LauncherButtonKind.primary,
-                              onPressed: _save),
-                          LauncherButton(_testRunning ? '测试中…' : '测试语音',
-                              icon: Icons.play_arrow_rounded,
-                              onPressed: _testRunning ? null : _test),
-                          LauncherButton('刷新声卡', onPressed: _load),
-                          LauncherButton('打开音频诊断',
-                              onPressed: () =>
-                                  c.selectPage(LauncherPage.diagnostics)),
-                        ]),
-                      ]),
-                ),
-              ]),
-            ),
-          ),
+          LauncherCard(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                const H2('声卡与测试'),
+                const SizedBox(height: 8),
+                const Small('微信麦克风选 CABLE Output，播放端选 CABLE Input。录音时切换会话会中止。'),
+                const SizedBox(height: 10),
+                LauncherCombo(
+                    value: _devices
+                            .where((d) => d['id'] == _settings['Device'])
+                            .map((d) => '${d['name']}（${d['id']}）')
+                            .firstOrNull ??
+                        '',
+                    items: _devices
+                        .map((d) => '${d['name']}（${d['id']}）')
+                        .toList(),
+                    onChanged: (label) => setState(() => _settings['Device'] =
+                        _devices.firstWhere(
+                            (d) => '${d['name']}（${d['id']}）' == label)['id'])),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  LauncherButton('刷新声卡', onPressed: _load),
+                  LauncherButton('保存语音配置',
+                      kind: LauncherButtonKind.primary,
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              try {
+                                await _save();
+                              } catch (_) {/* Error is shown in status. */}
+                            }),
+                  LauncherButton('发送测试语音到文件传输助手',
+                      onPressed: _busy || _settings['Enabled'] != true
+                          ? null
+                          : () => _action('test')),
+                ]),
+              ])),
         ],
-      ),
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  const _Row({required this.label, required this.child});
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(children: <Widget>[
-      SizedBox(width: 100, child: Label(label)),
-      Expanded(child: Align(alignment: Alignment.centerLeft, child: child)),
-    ]);
-  }
+      ])));
 }

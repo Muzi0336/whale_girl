@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
@@ -18,12 +19,57 @@ import '../pages/stickers_page.dart';
 import '../pages/voice_page.dart';
 import '../widgets/launcher_widgets.dart';
 
-class LauncherShell extends StatelessWidget {
+class LauncherShell extends StatefulWidget {
   const LauncherShell({super.key, required this.controller});
   final LauncherAppController controller;
 
   @override
+  State<LauncherShell> createState() => _LauncherShellState();
+}
+
+class _LauncherShellState extends State<LauncherShell> with WindowListener {
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    windowManager.addListener(this);
+  }
+
+  @override
+  void dispose() {
+    windowManager.removeListener(this);
+    super.dispose();
+  }
+
+  @override
+  void onWindowClose() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      final saved = await AutoSaveForm.flushAll();
+      if (!mounted) return;
+      if (!saved) {
+        final discard = await showAppDialog(context,
+            title: '仍有未保存的修改',
+            body: '部分设置保存失败。返回后可重试保存，或明确放弃这些修改并退出。',
+            confirm: '放弃修改并退出',
+            cancel: '返回继续编辑',
+            danger: true);
+        if (!discard) return;
+      }
+      await windowManager.destroy();
+    } finally {
+      _closing = false;
+    }
+  }
+
+  LauncherAppController get controller => widget.controller;
+  final Map<LauncherPage, Widget> _pages = {};
+
+  @override
   Widget build(BuildContext context) {
+    _pages.putIfAbsent(controller.page, () => _pageFor(controller.page));
     final colors = LauncherTheme.of(context).colors;
     return Scaffold(
       backgroundColor: colors.bg,
@@ -48,7 +94,17 @@ class LauncherShell extends StatelessWidget {
                       children: <Widget>[
                         _Sidebar(controller: controller, compact: compact),
                         Container(width: 1, color: colors.line),
-                        Expanded(child: _pageFor(controller.page)),
+                        Expanded(
+                            child: IndexedStack(
+                          index: LauncherPage.values.indexOf(controller.page),
+                          children: [
+                            for (final page in LauncherPage.values)
+                              TickerMode(
+                                  enabled: page == controller.page,
+                                  child:
+                                      _pages[page] ?? const SizedBox.shrink())
+                          ],
+                        )),
                       ],
                     );
                   },
@@ -134,212 +190,227 @@ class _TopBar extends StatelessWidget {
         color: colors.bgTop,
         border: Border(bottom: BorderSide(color: colors.line)),
       ),
-      child: Row(
-        children: <Widget>[
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(11),
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: <Color>[
-                  Color(0xFF3B6EF6),
-                  Color(0xFF6D8CFF),
-                  Color(0xFF16B8A6)
-                ],
-              ),
-            ),
-            child:
-                const Icon(Icons.water_rounded, color: Colors.white, size: 22),
-          ),
-          const SizedBox(width: 11),
-          const H2('鲸鲸'),
-          if (!dense) ...<Widget>[
-            const SizedBox(width: 9),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: colors.surface3,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Small('v${controller.version}'),
-            ),
-          ],
-          const SizedBox(width: 16),
-          Container(width: 1, height: 20, color: colors.line),
-          const SizedBox(width: 16),
-          PopupMenuButton<String>(
-            tooltip: '查看内核、桥接与微信状态',
-            offset: const Offset(0, 42),
-            color: colors.popupBg,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(LauncherTokens.radiusDialog),
-              side: BorderSide(color: colors.cardBorder),
-            ),
-            onSelected: (value) {
-              if (value == 'bridge') {
-                controller.selectPage(LauncherPage.bridge);
-              }
-              if (value == 'diag') {
-                controller.selectPage(LauncherPage.diagnostics);
-              }
-            },
-            itemBuilder: (context) => <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
-                enabled: false,
-                child: SizedBox(
-                  width: 286,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                  width:
+                      constraints.maxWidth < 480 ? 480 : constraints.maxWidth,
+                  child: Row(
                     children: <Widget>[
-                      _PopupStatusRow(
-                        color: snap.nodeReady
-                            ? colors.ok
-                            : snap.nodeUp
-                                ? colors.warn
-                                : colors.idle,
-                        title: '内核',
-                        value: snap.nodeLabel,
-                        detail: snap.nodeUp
-                            ? '${snap.externalNode ? '外部进程 · ' : ''}端口 ${snap.port}${snap.provider.isEmpty ? '' : ' · ${snap.provider}/${snap.model}'}'
-                            : '点顶栏「启动」',
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(11),
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: <Color>[
+                              Color(0xFF3B6EF6),
+                              Color(0xFF6D8CFF),
+                              Color(0xFF16B8A6)
+                            ],
+                          ),
+                        ),
+                        child: const Icon(Icons.water_rounded,
+                            color: Colors.white, size: 22),
                       ),
-                      const SizedBox(height: 12),
-                      _PopupStatusRow(
-                        color: snap.bridgeOnline
-                            ? colors.ok
-                            : snap.nodeUp
-                                ? colors.warn
-                                : colors.idle,
-                        title: '桥接',
-                        value: snap.bridgeLabel,
-                        detail: snap.bridgeOnline
-                            ? '${snap.bridgeUia ? 'UIA 正常' : 'UIA 拿不到'} · ${snap.bridgeListener ? '收消息正常' : '收消息停了'}'
-                            : controller.platform.bridgeSupported
-                                ? '启动内核后会尝试连接'
-                                : '当前平台暂无成熟桥接',
+                      const SizedBox(width: 11),
+                      const H2('鲸鲸'),
+                      if (!dense) ...<Widget>[
+                        const SizedBox(width: 9),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: colors.surface3,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Small('v${controller.version}'),
+                        ),
+                      ],
+                      const SizedBox(width: 16),
+                      Container(width: 1, height: 20, color: colors.line),
+                      const SizedBox(width: 16),
+                      PopupMenuButton<String>(
+                        tooltip: '查看内核、桥接与微信状态',
+                        offset: const Offset(0, 42),
+                        color: colors.popupBg,
+                        surfaceTintColor: Colors.transparent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                              LauncherTokens.radiusDialog),
+                          side: BorderSide(color: colors.cardBorder),
+                        ),
+                        onSelected: (value) {
+                          if (value == 'bridge') {
+                            controller.selectPage(LauncherPage.bridge);
+                          }
+                          if (value == 'diag') {
+                            controller.selectPage(LauncherPage.diagnostics);
+                          }
+                        },
+                        itemBuilder: (context) => <PopupMenuEntry<String>>[
+                          PopupMenuItem<String>(
+                            enabled: false,
+                            child: SizedBox(
+                              width: 286,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  _PopupStatusRow(
+                                    color: snap.nodeReady
+                                        ? colors.ok
+                                        : snap.nodeUp
+                                            ? colors.warn
+                                            : colors.idle,
+                                    title: '内核',
+                                    value: snap.nodeLabel,
+                                    detail: snap.nodeUp
+                                        ? '${snap.externalNode ? '外部进程 · ' : ''}端口 ${snap.port}${snap.provider.isEmpty ? '' : ' · ${snap.provider}/${snap.model}'}'
+                                        : '点顶栏「启动」',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _PopupStatusRow(
+                                    color: snap.bridgeOnline
+                                        ? colors.ok
+                                        : snap.nodeUp
+                                            ? colors.warn
+                                            : colors.idle,
+                                    title: '桥接',
+                                    value: snap.bridgeLabel,
+                                    detail: snap.bridgeOnline
+                                        ? '${snap.bridgeUia ? 'UIA 正常' : 'UIA 拿不到'} · ${snap.bridgeListener ? '收消息正常' : '收消息停了'}'
+                                        : controller.platform.bridgeSupported
+                                            ? '启动内核后会尝试连接'
+                                            : '当前平台暂无成熟桥接',
+                                  ),
+                                  const SizedBox(height: 12),
+                                  _PopupStatusRow(
+                                    color: snap.wechatOnline
+                                        ? colors.ok
+                                        : colors.idle,
+                                    title: '微信',
+                                    value: snap.wechatLabel,
+                                    detail: snap.wechatOnline
+                                        ? '桥接已识别微信'
+                                        : '等待桥接识别登录窗口',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const PopupMenuDivider(),
+                          const PopupMenuItem<String>(
+                              value: 'bridge', child: Small('打开微信桥接')),
+                          const PopupMenuItem<String>(
+                              value: 'diag', child: Small('打开诊断')),
+                        ],
+                        child: Container(
+                          height: 32,
+                          padding: const EdgeInsets.symmetric(horizontal: 11),
+                          decoration: BoxDecoration(
+                            color: colors.ghostBg,
+                            border: Border.all(color: colors.line),
+                            borderRadius: BorderRadius.circular(
+                                LauncherTokens.radiusButton),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: snap.nodeReady
+                                      ? colors.ok
+                                      : snap.nodeUp
+                                          ? colors.warn
+                                          : colors.idle,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                dense
+                                    ? running
+                                        ? '运行中'
+                                        : '未启动'
+                                    : running
+                                        ? '内核运行中'
+                                        : '内核未启动',
+                                style: TextStyle(
+                                    color: colors.text2,
+                                    fontSize: LauncherTokens.body,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(Icons.keyboard_arrow_down,
+                                  size: 14, color: colors.muted),
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 12),
-                      _PopupStatusRow(
-                        color: snap.wechatOnline ? colors.ok : colors.idle,
-                        title: '微信',
-                        value: snap.wechatLabel,
-                        detail: snap.wechatOnline ? '桥接已识别微信' : '等待桥接识别登录窗口',
+                      const Spacer(),
+                      _TopIcon(
+                        icon: Icons.notifications_none_rounded,
+                        tooltip: '通知',
+                        onTap: () => showAppDialog(
+                          context,
+                          title: '通知',
+                          body: snap.error.isEmpty ? '暂无新通知。' : snap.error,
+                          confirm: '知道了',
+                          cancel: '关闭',
+                        ),
+                      ),
+                      _TopIcon(
+                        icon: controller.config.isDark
+                            ? Icons.dark_mode_outlined
+                            : Icons.light_mode_outlined,
+                        tooltip: controller.config.isDark ? '切换浅色' : '切换深色',
+                        onTap: controller.toggleTheme,
+                      ),
+                      _TopIcon(
+                        icon: Icons.settings_outlined,
+                        tooltip: '设置',
+                        onTap: () =>
+                            controller.selectPage(LauncherPage.settings),
+                      ),
+                      _TopIcon(
+                        icon: Icons.restart_alt_rounded,
+                        tooltip: '重启',
+                        label: dense ? null : '重启',
+                        onTap: controller.isBusy
+                            ? null
+                            : () async {
+                                final ok = await showAppDialog(
+                                  context,
+                                  title: '重启内核与桥接',
+                                  body:
+                                      '只会重启由 Flutter 启动器接管的进程；外部启动的内核不会被强行终止。',
+                                  confirm: '重启',
+                                );
+                                if (ok) await controller.restartAll();
+                              },
+                      ),
+                      const SizedBox(width: 8),
+                      LauncherButton(
+                        running ? '停止' : '启动',
+                        icon: Icons.power_settings_new_rounded,
+                        kind: LauncherButtonKind.primary,
+                        showLabel: !dense,
+                        onPressed: controller.isBusy
+                            ? null
+                            : () async {
+                                if (running) {
+                                  await controller.stopAll();
+                                } else {
+                                  await controller.startAll();
+                                }
+                              },
                       ),
                     ],
-                  ),
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem<String>(
-                  value: 'bridge', child: Small('打开微信桥接')),
-              const PopupMenuItem<String>(value: 'diag', child: Small('打开诊断')),
-            ],
-            child: Container(
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 11),
-              decoration: BoxDecoration(
-                color: colors.ghostBg,
-                border: Border.all(color: colors.line),
-                borderRadius:
-                    BorderRadius.circular(LauncherTokens.radiusButton),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: snap.nodeReady
-                          ? colors.ok
-                          : snap.nodeUp
-                              ? colors.warn
-                              : colors.idle,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    dense
-                        ? running
-                            ? '运行中'
-                            : '未启动'
-                        : running
-                            ? '内核运行中'
-                            : '内核未启动',
-                    style: TextStyle(
-                        color: colors.text2,
-                        fontSize: LauncherTokens.body,
-                        fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.keyboard_arrow_down,
-                      size: 14, color: colors.muted),
-                ],
-              ),
-            ),
-          ),
-          const Spacer(),
-          _TopIcon(
-            icon: Icons.notifications_none_rounded,
-            tooltip: '通知',
-            onTap: () => showAppDialog(
-              context,
-              title: '通知',
-              body: snap.error.isEmpty ? '暂无新通知。' : snap.error,
-              confirm: '知道了',
-              cancel: '关闭',
-            ),
-          ),
-          _TopIcon(
-            icon: controller.config.isDark
-                ? Icons.dark_mode_outlined
-                : Icons.light_mode_outlined,
-            tooltip: controller.config.isDark ? '切换浅色' : '切换深色',
-            onTap: controller.toggleTheme,
-          ),
-          _TopIcon(
-            icon: Icons.settings_outlined,
-            tooltip: '设置',
-            onTap: () => controller.selectPage(LauncherPage.settings),
-          ),
-          _TopIcon(
-            icon: Icons.restart_alt_rounded,
-            tooltip: '重启',
-            label: dense ? null : '重启',
-            onTap: controller.isBusy
-                ? null
-                : () async {
-                    final ok = await showAppDialog(
-                      context,
-                      title: '重启内核与桥接',
-                      body: '只会重启由 Flutter 启动器接管的进程；外部启动的内核不会被强行终止。',
-                      confirm: '重启',
-                    );
-                    if (ok) await controller.restartAll();
-                  },
-          ),
-          const SizedBox(width: 8),
-          LauncherButton(
-            running ? '停止' : '启动',
-            icon: Icons.power_settings_new_rounded,
-            kind: LauncherButtonKind.primary,
-            showLabel: !dense,
-            onPressed: controller.isBusy
-                ? null
-                : () async {
-                    if (running) {
-                      await controller.stopAll();
-                    } else {
-                      await controller.startAll();
-                    }
-                  },
-          ),
-        ],
-      ),
+                  )))),
     );
   }
 }
@@ -631,7 +702,7 @@ class _Footer extends StatelessWidget {
       child: Row(
         children: <Widget>[
           Expanded(child: Small(controller.statusText, maxLines: 1)),
-          if (controller.loadingStatus) ...<Widget>[
+          if (controller.isBusy) ...<Widget>[
             const SizedBox(width: 8),
             SizedBox(
               width: 11,

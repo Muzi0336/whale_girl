@@ -46,3 +46,31 @@ $env:WHALE_LIVE_MARKET = '1'
 ```
 
 WPF 参考截图保存在 `.preview/wpf/`，后续用于 golden 和人工对照。
+
+
+## 本地回归验证（2026-12-10）
+
+修复分支 `fix/flutter-launcher-regressions`，不推送。WPF 源码与产物保持原样。
+
+- 后台轮询与启动/停止操作状态分离；进程退出后不再继续显示为自有运行进程。
+- 离线配置复用宿主 `launcherSnapshot.js`，串行保存，保留宿主校验与配置优先级。
+- 人设使用 `/api/persona`；表情包使用 `sticker.*`；提醒使用 `reminder.*`。
+- 通用表单支持停止输入三秒/失焦保存，复选框与下拉立即保存。
+- 桥接账号刷新、切换、重启分别走对应真实动作；兼容项恢复读取和保存。
+- 插件市场增加页面内强制免责声明、五份本地文档菜单和独立纯数据人设目录。
+- 诊断日志高度与桌面滚动控制器已修复；窄屏工具栏换行。
+
+验证命令：
+
+```powershell
+flutter analyze --no-pub
+flutter test --no-pub
+node scripts/test-local-configuration.cjs
+flutter test integration_test/launcher_smoke_test.dart -d windows --no-pub
+flutter build windows --release --no-pub
+```
+
+验收仍待完成：状态页主机/远程控制原生能力与用量明细、人设预设管理全部动作、
+表情分类管理全部动作、语音与朋友圈旧有占位接口、设置页所有服务商切换联动、
+插件本地人设包导入及全部授权流程、真实微信联调、WPF 并排截图和 Linux/macOS 实机。
+这些项目不能计入已完成；当前回归用假 API 和隔离数据目录，不发送真实微信消息。

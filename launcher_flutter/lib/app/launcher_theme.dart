@@ -70,9 +70,17 @@ ThemeData buildLauncherTheme(
       radius: const Radius.circular(6),
       thumbVisibility: const WidgetStatePropertyAll<bool>(true),
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: (tokens.dialogSurface ?? c.popupBg).withValues(alpha: 1),
+      surfaceTintColor: Colors.transparent,
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: c.popupBg.withValues(alpha: 1),
+      surfaceTintColor: Colors.transparent,
+    ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: c.popupBg,
+        color: c.popupBg.withValues(alpha: 1),
         border: Border.all(color: c.cardBorder),
         borderRadius: BorderRadius.circular(7),
       ),

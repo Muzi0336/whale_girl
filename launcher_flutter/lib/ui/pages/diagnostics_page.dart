@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:archive/archive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -24,6 +25,7 @@ class DiagnosticsPage extends StatefulWidget {
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   final TextEditingController _search = TextEditingController();
   bool _onlyErrors = false;
+  bool _includeRaw = false;
   int _tail = 500;
   bool _busy = false;
 
@@ -58,18 +60,45 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final stamp = DateTime.now()
-          .toIso8601String()
-          .replaceAll(':', '-')
-          .replaceAll('.', '-');
-      final file = File(
-        p.join(c.platform.dataDirectory, 'launcher-diagnostic-$stamp.log'),
-      );
-      await file.parent.create(recursive: true);
-      await file.writeAsString(
-        '${c.logs.join('\n')}\n',
-        flush: true,
-      );
+      if (_includeRaw &&
+          !await showAppDialog(context,
+              title: '包含原文导出',
+              body: '诊断包将包含最近三十分钟最多六十份判定链原文。可能含聊天正文，请只交给可信接收方。',
+              confirm: '包含原文导出',
+              danger: true)) {
+        return;
+      }
+      final location = await getSaveLocation(
+          suggestedName:
+              'whale-diagnostic-${DateTime.now().millisecondsSinceEpoch}.zip',
+          acceptedTypeGroups: const [
+            XTypeGroup(label: '诊断压缩包', extensions: ['zip'])
+          ]);
+      if (location == null) return;
+      final process = await Process.start(c.platform.nodeRuntime,
+          ['launcher_flutter/scripts/diagnostic-report.cjs'],
+          workingDirectory: c.platform.rootDirectory);
+      final output = process.stdout.transform(utf8.decoder).join();
+      final errors = process.stderr.transform(utf8.decoder).join();
+      process.stdin.write(
+          jsonEncode({'includeRaw': _includeRaw, 'logs': c.logs.join('\n')}));
+      await process.stdin.close();
+      final code = await process.exitCode.timeout(const Duration(seconds: 30),
+          onTimeout: () {
+        process.kill();
+        throw StateError('资料收集超时');
+      });
+      await errors;
+      if (code != 0) throw StateError('诊断资料收集失败');
+      final collected = jsonDecode(await output) as Map<String, dynamic>;
+      final archive = Archive();
+      for (final entry
+          in (collected['files'] as Map<String, dynamic>).entries) {
+        archive.addFile(
+            ArchiveFile.bytes(entry.key, utf8.encode('${entry.value}')));
+      }
+      final file = File(location.path);
+      await file.writeAsBytes(ZipEncoder().encode(archive), flush: true);
       if (!mounted) return;
       await showAppDialog(
         context,
@@ -388,16 +417,10 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 icon: Icons.folder_open_outlined,
                 onPressed: c.openDataDirectory,
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  LauncherCheckbox(
-                    value: _onlyErrors,
-                    onChanged: (value) => setState(() => _onlyErrors = value),
-                    label: '包含原文',
-                  ),
-                ],
-              ),
+              LauncherCheckbox(
+                  value: _includeRaw,
+                  onChanged: (value) => setState(() => _includeRaw = value),
+                  label: '包含原文'),
               LauncherButton(
                 '导出日志',
                 icon: Icons.download_outlined,
@@ -415,12 +438,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   children: <Widget>[
                     checks,
                     const SizedBox(height: 12),
-                    logs,
+                    SizedBox(height: 480, child: logs),
                   ],
                 );
               }
               return SizedBox(
-                height: 354,
+                height: 480,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[

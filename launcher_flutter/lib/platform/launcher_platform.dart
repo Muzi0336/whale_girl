@@ -3,20 +3,25 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'host_control.dart';
 
 class LauncherProcessInfo {
-  LauncherProcessInfo({required this.process, required this.label});
+  LauncherProcessInfo({required this.process, required this.label}) {
+    process.exitCode.then((value) => exitCode = value);
+  }
 
   final Process process;
   final String label;
   final List<String> logLines = <String>[];
   bool stopping = false;
+  int? exitCode;
 }
 
 class LauncherPlatform {
   LauncherPlatform(this.rootDirectory);
 
   final String rootDirectory;
+  late final HostControl hostControl = HostControl(rootDirectory);
 
   bool get isWindows => Platform.isWindows;
   bool get isLinux => Platform.isLinux;
@@ -47,6 +52,76 @@ class LauncherPlatform {
   bool get kernelAvailable =>
       File(p.join(rootDirectory, 'server.js')).existsSync();
 
+  Future<void> _localTail = Future<void>.value();
+  Future<Map<String, dynamic>?> localConfiguration(String path,
+      [Object? body]) {
+    final result = _localTail.then((_) => _runLocalConfiguration(path, body));
+    _localTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<Map<String, dynamic>?> _runLocalConfiguration(
+      String path, Object? body) async {
+    const reads = {
+      '/api/config',
+      '/api/settings',
+      '/api/persona',
+      '/api/persona/presets',
+      '/api/features',
+      '/api/reminders',
+      '/api/diary',
+      '/api/moments/settings',
+      '/api/moments/publish-settings',
+      '/api/stickers/status'
+    };
+    const writes = {
+      '/api/config',
+      '/api/config/reset',
+      '/api/config/clear-secrets',
+      '/api/settings',
+      '/api/persona',
+      '/api/persona/preset/save',
+      '/api/persona/preset/delete',
+      '/api/persona/preset/rename',
+      '/api/persona/preset/reset-market',
+      '/api/persona/export',
+      '/api/persona/preset',
+      '/api/features',
+      '/api/moments/settings',
+      '/api/moments/publish-settings'
+    };
+    if (!(body == null ? reads : writes).contains(path)) return null;
+    final process = await Process.start(
+        nodeRuntime,
+        [
+          path == '/api/stickers/status'
+              ? 'launcher_flutter/scripts/local-stickers.cjs'
+              : 'src/services/launcherSnapshot.js',
+          if (body != null) '--save'
+        ],
+        workingDirectory: rootDirectory);
+    final output = process.stdout.transform(utf8.decoder).join();
+    final errors = process.stderr.transform(utf8.decoder).join();
+    if (body != null) {
+      process.stdin.write(jsonEncode({'path': path, 'body': body}));
+    }
+    await process.stdin.close();
+    final code = await process.exitCode.timeout(const Duration(seconds: 10),
+        onTimeout: () {
+      process.kill();
+      throw TimeoutException('读取本地配置超时');
+    });
+    if (code != 0) {
+      await errors;
+      throw StateError('本地配置读取失败，请检查 JSON 格式、Node 运行时及目录权限。');
+    }
+    await errors;
+    final data = jsonDecode(await output) as Map<String, dynamic>;
+    return body != null || path == '/api/stickers/status'
+        ? data
+        : data[path] as Map<String, dynamic>?;
+  }
+
   Future<LauncherProcessInfo> startKernel() async {
     if (!kernelAvailable) {
       throw StateError('安装目录缺少 server.js，请使用完整启动器目录。');
@@ -74,6 +149,7 @@ class LauncherPlatform {
     final process = await Process.start(
       bridgeRuntime,
       <String>['-u', bridgeEntry],
+      environment: const {'PYTHONIOENCODING': 'utf-8', 'PYTHONUTF8': '1'},
       workingDirectory: rootDirectory,
       runInShell: false,
     );
@@ -85,7 +161,7 @@ class LauncherPlatform {
 
   void _pipe(Stream<List<int>> stream, LauncherProcessInfo info, String level) {
     stream
-        .transform(const SystemEncoding().decoder)
+        .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) {
       final stamp = DateTime.now().toIso8601String().substring(11, 19);

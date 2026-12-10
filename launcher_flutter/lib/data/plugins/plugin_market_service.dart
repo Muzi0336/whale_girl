@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
 import '../theme/launcher_theme_package.dart';
+import 'plugin_settings_validation.dart';
 
 const String pluginCatalogUrl =
     'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json';
@@ -393,6 +394,34 @@ class PluginInstallPermissions {
   final List<String> approvedDataAccess;
 }
 
+class PersonaCatalogEntry {
+  const PersonaCatalogEntry({required this.raw});
+  final Map<String, dynamic> raw;
+  String get id => raw['Id'] as String;
+  String get name => raw['Name'] as String;
+  String get version => raw['Version'] as String;
+  String get author => raw['Author'] as String;
+  String get description => raw['Description'] as String? ?? '';
+  static PersonaCatalogEntry? parse(Object? value) {
+    if (value is! Map) return null;
+    final raw = Map<String, dynamic>.from(value);
+    if (raw['Api'] != 1 ||
+        raw['Kind'] != 'persona' ||
+        raw['Id'] is! String ||
+        !RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(raw['Id'] as String) ||
+        raw['Name'] is! String ||
+        raw['Author'] is! String ||
+        raw['Version'] is! String ||
+        !RegExp(r'^\d+\.\d+\.\d+(\.\d+)?$')
+            .hasMatch(raw['Version'] as String) ||
+        raw['Sha256'] is! String ||
+        !_isSha256Hex((raw['Sha256'] as String).toLowerCase())) {
+      return null;
+    }
+    return PersonaCatalogEntry(raw: raw);
+  }
+}
+
 class PluginMarketService {
   PluginMarketService({
     required this.rootDirectory,
@@ -410,6 +439,194 @@ class PluginMarketService {
 
   String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
   String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
+
+  Future<List<PersonaCatalogEntry>> personaCatalog() async {
+    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+    final bytes =
+        await _download('${root}index-personas.json', pluginCatalogLimit);
+    final value = jsonDecode(utf8.decode(bytes));
+    if (value is! List) throw const PluginMarketException('人设目录必须是数组');
+    return value
+        .map(PersonaCatalogEntry.parse)
+        .whereType<PersonaCatalogEntry>()
+        .toList();
+  }
+
+  bool personaInstalled(String id) =>
+      File(p.join(pluginsRoot, '$id.persona.json')).existsSync();
+
+  Future<void> installPersona(PersonaCatalogEntry entry) async {
+    await _ensurePluginsRoot();
+    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+    final url = '${root}packages/${entry.id}-${entry.version}.zip';
+    if (entry.raw['Download'] != url) {
+      throw const PluginMarketException('人设下载路径与目录不一致');
+    }
+    final bytes = await _download(url, 1024 * 1024);
+    if (_sha256(bytes) != (entry.raw['Sha256'] as String).toLowerCase()) {
+      throw const PluginMarketException('人设包 SHA-256 校验失败');
+    }
+    await installPersonaBytes(entry, bytes);
+  }
+
+  PersonaCatalogEntry? localPersona(Uint8List bytes) {
+    if (bytes.length > 1024 * 1024) {
+      throw const PluginMarketException('人设包超过 1 MiB');
+    }
+    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    final manifestFile =
+        archive.files.where((f) => f.name == 'plugin.json').firstOrNull;
+    if (manifestFile == null ||
+        manifestFile.size > 8192 ||
+        manifestFile.isSymbolicLink) {
+      return null;
+    }
+    final manifest = jsonDecode(utf8.decode(manifestFile.content));
+    if (manifest is! Map<String, dynamic> || manifest['Kind'] != 'persona') {
+      return null;
+    }
+    final entry =
+        PersonaCatalogEntry.parse({...manifest, 'Sha256': _sha256(bytes)});
+    if (entry == null) throw const PluginMarketException('人设清单无效');
+    return entry;
+  }
+
+  Future<void> installPersonaBytes(
+      PersonaCatalogEntry entry, Uint8List bytes) async {
+    await _ensurePluginsRoot();
+    if (bytes.length > 1024 * 1024 || _sha256(bytes) != entry.raw['Sha256']) {
+      throw const PluginMarketException('人设包大小或摘要无效');
+    }
+    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    final files = <String, ArchiveFile>{};
+    for (final file in archive) {
+      if (!file.isFile ||
+          file.isSymbolicLink ||
+          !{'plugin.json', 'persona.json'}.contains(file.name) ||
+          files.containsKey(file.name) ||
+          file.size > (file.name == 'plugin.json' ? 8192 : 192 * 1024)) {
+        throw const PluginMarketException('人设 ZIP 内容不符合白名单');
+      }
+      files[file.name] = file;
+    }
+    if (files.length != 2) {
+      throw const PluginMarketException('人设包缺少清单或 persona.json');
+    }
+    final manifest = jsonDecode(utf8.decode(files['plugin.json']!.content));
+    for (final key in ['Id', 'Name', 'Author', 'Version', 'Api', 'Kind']) {
+      if (manifest is! Map || manifest[key] != entry.raw[key]) {
+        throw const PluginMarketException('人设清单与市场目录不一致');
+      }
+    }
+    final rawDocument = jsonDecode(utf8.decode(files['persona.json']!.content));
+    if (rawDocument is! Map<String, dynamic> ||
+        (rawDocument.containsKey('schemaVersion') &&
+            rawDocument['schemaVersion'] != 1)) {
+      throw const PluginMarketException('人设数据版本无效');
+    }
+    final document = <String, dynamic>{'schemaVersion': 1};
+    const strings = {
+      'personaName': 40,
+      'job': 80,
+      'appearance': 400,
+      'personality': 500,
+      'background': 500,
+      'customPrompt': 24000,
+      'ownerName': 24
+    };
+    for (final entry in strings.entries) {
+      if (!rawDocument.containsKey(entry.key)) continue;
+      final value = rawDocument[entry.key];
+      if (value is! String || value.length > entry.value) {
+        throw PluginMarketException('人设字段无效：${entry.key}');
+      }
+      document[entry.key] = value.trim();
+    }
+    const ranges = {
+      'age': [1, 120],
+      'privateMaxChars': [40, 800],
+      'groupMaxChars': [20, 300],
+      'historyTurns': [4, 400],
+      'groupHistoryTurns': [2, 300],
+      'maxBubbles': [1, 8],
+      'emojiChance': [0, 1]
+    };
+    for (final entry in ranges.entries) {
+      if (!rawDocument.containsKey(entry.key)) continue;
+      final value = rawDocument[entry.key];
+      if (value is! num ||
+          !value.isFinite ||
+          value < entry.value.first ||
+          value > entry.value.last ||
+          (entry.key != 'emojiChance' && value != value.truncate())) {
+        throw PluginMarketException('人设数值无效：${entry.key}');
+      }
+      document[entry.key] = value;
+    }
+    for (final key in ['masterRoast', 'proactive', 'opinions']) {
+      if (!rawDocument.containsKey(key)) continue;
+      if (rawDocument[key] is! bool) throw PluginMarketException('人设开关无效：$key');
+      document[key] = rawDocument[key];
+    }
+    if (rawDocument.containsKey('emoji')) {
+      if (!['关', '少', '正常', '多'].contains(rawDocument['emoji'])) {
+        throw const PluginMarketException('颜文字档位无效');
+      }
+      document['emoji'] = rawDocument['emoji'];
+    }
+    if (rawDocument.containsKey('aliases')) {
+      final aliases = rawDocument['aliases'];
+      if (aliases is! List ||
+          aliases.length > 30 ||
+          aliases.any((v) => v is! String || v.length > 40)) {
+        throw const PluginMarketException('人设别名无效');
+      }
+      document['aliases'] = aliases;
+    }
+    final prompt = document['customPrompt'] as String? ?? '';
+    if (prompt.isEmpty &&
+        !(rawDocument['schemaVersion'] == 1 &&
+            (document.containsKey('personality') ||
+                document.containsKey('personaName')))) {
+      throw const PluginMarketException('人设需要正文或基础身份与性格');
+    }
+    document['customPrompt'] = prompt;
+    document.addAll({
+      'name': entry.name,
+      'description': entry.description,
+      'version': entry.version
+    });
+    await _atomicWrite(File(p.join(pluginsRoot, '${entry.id}.persona.json')),
+        Uint8List.fromList(utf8.encode(jsonEncode(document))));
+    await _atomicWrite(
+        File(p.join(pluginsRoot, '${entry.id}.persona-manifest.json')),
+        Uint8List.fromList(utf8.encode(jsonEncode(entry.raw))));
+  }
+
+  Future<void> uninstallPersona(String id) async {
+    _requireId(id);
+    final file = File(p.join(pluginsRoot, '$id.persona.json'));
+    if (await file.exists()) await file.delete();
+    final manifest = File(p.join(pluginsRoot, '$id.persona-manifest.json'));
+    if (await manifest.exists()) await manifest.delete();
+  }
+
+  Future<List<PersonaCatalogEntry>> installedPersonas() async {
+    await _ensurePluginsRoot();
+    final directory = Directory(pluginsRoot);
+    final result = <PersonaCatalogEntry>[];
+    await for (final file in directory.list(followLinks: false)) {
+      if (file is! File || !file.path.endsWith('.persona-manifest.json')) {
+        continue;
+      }
+      try {
+        final entry =
+            PersonaCatalogEntry.parse(jsonDecode(await file.readAsString()));
+        if (entry != null && personaInstalled(entry.id)) result.add(entry);
+      } catch (_) {/* A damaged manifest cannot authorize an operation. */}
+    }
+    return result;
+  }
 
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async {
     await _ensurePluginsRoot();
@@ -833,6 +1050,8 @@ class PluginMarketService {
     if (installed.isEmpty) {
       throw const PluginMarketException('插件尚未安装。');
     }
+    final schema = installed.first.manifest.settingsSchema;
+    if (schema != null) validatePluginSettings(schema, settings);
     final installDir = installed.first.installDirectory;
     if (FileSystemEntity.typeSync(installDir, followLinks: false) !=
         FileSystemEntityType.directory) {
