@@ -27,3 +27,6 @@ if (-not (Test-Path -LiteralPath $dart)) {
 & $Flutter analyze
 & $Flutter test
 & $Flutter build bundle
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+  & $Flutter build windows
+}

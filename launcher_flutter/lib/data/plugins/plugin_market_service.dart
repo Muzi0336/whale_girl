@@ -1,0 +1,1141 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as p;
+
+import '../theme/launcher_theme_package.dart';
+
+const String pluginCatalogUrl =
+    'https://raw.githubusercontent.com/Muzi0336/WG-plugins/main/index-v5.json';
+
+const int pluginCatalogLimit = 256 * 1024;
+const int pluginPackageLimit = 16 * 1024 * 1024;
+const int pluginManifestLimit = 32 * 1024;
+const int pluginThemeLimit = 64 * 1024;
+const int pluginWasmLimit = 512 * 1024;
+const int pluginNodeLimit = 8 * 1024 * 1024;
+const int pluginSettingsLimit = 64 * 1024;
+const int pluginMaxInstalled = 16;
+
+String _textValue(Object? value) => value is String ? value.trim() : '';
+
+bool _isSha256Hex(String value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value);
+
+class PluginMarketException implements Exception {
+  const PluginMarketException(this.message, {this.code});
+
+  final String message;
+  final String? code;
+
+  @override
+  String toString() => message;
+}
+
+class PluginManifest {
+  const PluginManifest({
+    required this.raw,
+    required this.id,
+    required this.name,
+    required this.author,
+    required this.version,
+    required this.level,
+    required this.entry,
+    required this.runtime,
+    required this.provides,
+    required this.calls,
+    required this.dataAccess,
+    required this.settingsSchema,
+    required this.minAppVersion,
+    required this.description,
+  });
+
+  final Map<String, dynamic> raw;
+  final String id;
+  final String name;
+  final String author;
+  final String version;
+  final int level;
+  final String entry;
+  final String runtime;
+  final Map<String, dynamic> provides;
+  final List<String> calls;
+  final List<String> dataAccess;
+  final Map<String, dynamic>? settingsSchema;
+  final String minAppVersion;
+  final String description;
+
+  bool get requiresFullAccess => level == 4;
+  bool get requiresChatAccess =>
+      level == 3 &&
+      (dataAccess.isNotEmpty ||
+          provides.keys.any(
+            (key) =>
+                key.startsWith('chat.') ||
+                key.startsWith('model.') ||
+                key.startsWith('message.'),
+          ));
+  bool get isTheme => level == 0;
+
+  String get levelLabel => switch (level) {
+        0 => '纯数据主题',
+        1 => '受限 Wasm',
+        2 => '受限 Wasm 工具',
+        3 => '聊天 Wasm',
+        4 => 'Node 完整权限',
+        _ => '未知等级',
+      };
+
+  static PluginManifest parse(Object? value) {
+    if (value is! Map) {
+      throw const PluginMarketException('插件清单必须是 JSON 对象。');
+    }
+    final raw = Map<String, dynamic>.from(value);
+    final id = _text(raw['id']);
+    final name = _text(raw['name']);
+    final author = _text(raw['author']);
+    final version = _text(raw['version']);
+    final format = _text(raw['format']);
+    final entry = _text(raw['entry']);
+    final runtime = _text(raw['runtime']);
+    final minAppVersion = _text(raw['minAppVersion']);
+    final description = _text(raw['description']);
+    final levelValue = raw['level'];
+    final level = levelValue is num ? levelValue.toInt() : -1;
+    if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
+      throw const PluginMarketException('插件 ID 无效。');
+    }
+    if (!RegExp(r'^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$').hasMatch(version)) {
+      throw const PluginMarketException('插件版本号无效。');
+    }
+    if (format != 'whale-plugin/1') {
+      throw const PluginMarketException('插件格式必须为 whale-plugin/1。');
+    }
+    if (level < 0 || level > 4) {
+      throw const PluginMarketException('插件等级无效。');
+    }
+    final expectedRuntime = switch (level) {
+      0 => 'theme-data',
+      1 || 2 || 3 => 'wasm-restricted',
+      4 => 'node-full',
+      _ => '',
+    };
+    if (runtime != expectedRuntime) {
+      throw PluginMarketException('等级 $level 的 runtime 必须是 $expectedRuntime。');
+    }
+    final expectedEntry = switch (level) {
+      0 => 'theme.json',
+      1 || 2 || 3 => 'plugin.wasm',
+      4 => 'plugin.js',
+      _ => '',
+    };
+    if (entry != expectedEntry) {
+      throw PluginMarketException('等级 $level 的入口必须是 $expectedEntry。');
+    }
+    if (name.isEmpty ||
+        name.length > 80 ||
+        author.isEmpty ||
+        author.length > 80) {
+      throw const PluginMarketException('插件名称或作者无效。');
+    }
+    if (minAppVersion.isEmpty ||
+        !RegExp(r'^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$')
+            .hasMatch(minAppVersion)) {
+      throw const PluginMarketException('minAppVersion 无效。');
+    }
+    final provides = _stringMap(raw['provides'], 'provides');
+    final calls = _stringList(raw['calls'], 'calls');
+    final dataAccess =
+        _stringList(raw['dataAccess'] ?? <Object?>[], 'dataAccess');
+    if (level == 0 && (provides.isNotEmpty || calls.isNotEmpty)) {
+      throw const PluginMarketException('0 级主题不能声明 provides 或 calls。');
+    }
+    if ((level == 1 || level == 2) && calls.isNotEmpty) {
+      throw const PluginMarketException('1–2 级插件不能声明 calls。');
+    }
+    if (level == 1 || level == 2) {
+      if (raw.containsKey('dataAccess')) {
+        throw const PluginMarketException('1–2 级插件不能声明 dataAccess。');
+      }
+    }
+    if (level == 0 && raw.containsKey('settingsSchema')) {
+      throw const PluginMarketException('0 级主题不能声明 settingsSchema。');
+    }
+    Map<String, dynamic>? settingsSchema;
+    if (raw['settingsSchema'] != null) {
+      final schema = raw['settingsSchema'];
+      if (schema is! Map) {
+        throw const PluginMarketException('settingsSchema 必须是 JSON 对象。');
+      }
+      settingsSchema = Map<String, dynamic>.from(schema);
+    }
+    return PluginManifest(
+      raw: raw,
+      id: id,
+      name: name,
+      author: author,
+      version: version,
+      level: level,
+      entry: entry,
+      runtime: runtime,
+      provides: provides,
+      calls: calls,
+      dataAccess: dataAccess,
+      settingsSchema: settingsSchema,
+      minAppVersion: minAppVersion,
+      description: description,
+    );
+  }
+
+  Map<String, dynamic> toJson() => Map<String, dynamic>.from(raw);
+
+  static String _text(Object? value) => value is String ? value.trim() : '';
+
+  static Map<String, dynamic> _stringMap(Object? value, String field) {
+    if (value == null) return <String, dynamic>{};
+    if (value is! Map) {
+      throw PluginMarketException('$field 必须是 JSON 对象。');
+    }
+    final output = <String, dynamic>{};
+    for (final entry in value.entries) {
+      if (entry.key is! String || entry.value is! Map) {
+        throw PluginMarketException('$field 的键和值格式无效。');
+      }
+      output[entry.key as String] = Map<String, dynamic>.from(
+        entry.value as Map,
+      );
+    }
+    return output;
+  }
+
+  static List<String> _stringList(Object? value, String field) {
+    if (value == null) return <String>[];
+    if (value is! List) {
+      throw PluginMarketException('$field 必须是 JSON 数组。');
+    }
+    final result = <String>[];
+    for (final item in value) {
+      if (item is! String || item.trim().isEmpty || result.contains(item)) {
+        throw PluginMarketException('$field 必须是不重复的非空字符串数组。');
+      }
+      result.add(item);
+    }
+    return List<String>.unmodifiable(result);
+  }
+}
+
+class PluginDisplayAsset {
+  const PluginDisplayAsset({
+    required this.path,
+    required this.sha256,
+    required this.bytes,
+  });
+
+  final String path;
+  final String sha256;
+  final int bytes;
+
+  factory PluginDisplayAsset.fromJson(Object? value) {
+    final map = value is Map ? value : const <String, Object?>{};
+    return PluginDisplayAsset(
+      path: map['path'] is String ? map['path'] as String : '',
+      sha256: map['sha256'] is String ? map['sha256'] as String : '',
+      bytes: map['bytes'] is num ? (map['bytes'] as num).toInt() : 0,
+    );
+  }
+}
+
+class PluginCatalogEntry {
+  const PluginCatalogEntry({
+    required this.manifest,
+    required this.manifestSha256,
+    required this.packagePath,
+    required this.downloadUrl,
+    required this.packageSha256,
+    required this.packageBytes,
+    required this.updatedAt,
+    required this.readme,
+    required this.discussionIssue,
+  });
+
+  final PluginManifest manifest;
+  final String manifestSha256;
+  final String packagePath;
+  final String downloadUrl;
+  final String packageSha256;
+  final int packageBytes;
+  final String updatedAt;
+  final PluginDisplayAsset? readme;
+  final int discussionIssue;
+
+  String get id => manifest.id;
+  String get name => manifest.name;
+  String get author => manifest.author;
+  String get version => manifest.version;
+  int get level => manifest.level;
+
+  static PluginCatalogEntry? tryParse(Object? value) {
+    if (value is! Map) return null;
+    try {
+      final entry = Map<String, dynamic>.from(value);
+      final manifest = PluginManifest.parse(entry['manifest']);
+      final package = entry['package'];
+      if (package is! Map) return null;
+      final packageMap = Map<String, dynamic>.from(package);
+      final packagePath = _textValue(packageMap['path']);
+      final downloadUrl = _textValue(packageMap['download']);
+      final sha256 = _textValue(packageMap['sha256']).toLowerCase();
+      final bytesValue = packageMap['bytes'];
+      final bytes = bytesValue is num ? bytesValue.toInt() : 0;
+      if (packagePath != 'packages/${manifest.id}-${manifest.version}.zip') {
+        return null;
+      }
+      if (!_isSha256Hex(sha256) || bytes <= 0 || bytes > pluginPackageLimit) {
+        return null;
+      }
+      final uri = Uri.tryParse(downloadUrl);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          !uri.hasAuthority ||
+          uri.userInfo.isNotEmpty) {
+        return null;
+      }
+      final display = entry['display'];
+      final displayMap = display is Map
+          ? Map<String, dynamic>.from(display)
+          : <String, dynamic>{};
+      final readmeValue = displayMap['readme'];
+      PluginDisplayAsset? readme;
+      if (readmeValue is Map) {
+        final asset = PluginDisplayAsset.fromJson(readmeValue);
+        if (asset.path.startsWith('plugins/') &&
+            asset.path.endsWith('.md') &&
+            !asset.path.contains('..') &&
+            !asset.path.contains('\\') &&
+            _isSha256Hex(asset.sha256) &&
+            asset.bytes > 0 &&
+            asset.bytes <= pluginSettingsLimit) {
+          readme = asset;
+        }
+      }
+      final issueValue = entry['DiscussionIssue'];
+      return PluginCatalogEntry(
+        manifest: manifest,
+        manifestSha256: _textValue(entry['manifestSha256']).toLowerCase(),
+        packagePath: packagePath,
+        downloadUrl: downloadUrl,
+        packageSha256: sha256,
+        packageBytes: bytes,
+        updatedAt: _textValue(displayMap['updatedAt']),
+        readme: readme,
+        discussionIssue: issueValue is num ? issueValue.toInt() : 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class PluginPackageBundle {
+  const PluginPackageBundle({
+    required this.archiveBytes,
+    required this.manifestBytes,
+    required this.entryBytes,
+    required this.manifest,
+    required this.packageSha256,
+    required this.manifestSha256,
+    required this.entrySha256,
+  });
+
+  final Uint8List archiveBytes;
+  final Uint8List manifestBytes;
+  final Uint8List entryBytes;
+  final PluginManifest manifest;
+  final String packageSha256;
+  final String manifestSha256;
+  final String entrySha256;
+}
+
+class InstalledPlugin {
+  const InstalledPlugin({
+    required this.manifest,
+    required this.bundle,
+    required this.enabled,
+    required this.installDirectory,
+  });
+
+  final PluginManifest manifest;
+  final PluginPackageBundle bundle;
+  final bool enabled;
+  final String installDirectory;
+
+  String get id => manifest.id;
+}
+
+class PluginInstallPermissions {
+  const PluginInstallPermissions({
+    this.fullAccessApproved = false,
+    this.chatAccessApproved = false,
+    this.approvedProviders = const <String>[],
+    this.approvedCalls = const <String>[],
+    this.approvedDataAccess = const <String>[],
+  });
+
+  final bool fullAccessApproved;
+  final bool chatAccessApproved;
+  final List<String> approvedProviders;
+  final List<String> approvedCalls;
+  final List<String> approvedDataAccess;
+}
+
+class PluginMarketService {
+  PluginMarketService({
+    required this.rootDirectory,
+    this.catalogUrl = pluginCatalogUrl,
+    http.Client? client,
+  }) : _client = client ?? http.Client();
+
+  final String rootDirectory;
+  final String catalogUrl;
+  final http.Client _client;
+  String? _pluginsRoot;
+  bool _pluginsRootResolved = false;
+
+  String get preferredPluginsRoot => p.join(rootDirectory, 'data', 'plugins');
+
+  String get pluginsRoot => _pluginsRoot ?? preferredPluginsRoot;
+  String get _catalogCachePath => p.join(pluginsRoot, 'market-index-v5.json');
+
+  Future<List<PluginCatalogEntry>> catalog({bool force = false}) async {
+    await _ensurePluginsRoot();
+    if (!force) {
+      final cached = await _readCatalogCache();
+      if (cached != null) return cached;
+    }
+    final bytes = await _download(catalogUrl, pluginCatalogLimit);
+    final entries = parseCatalog(bytes);
+    await _atomicWrite(File(_catalogCachePath), bytes);
+    return entries;
+  }
+
+  List<PluginCatalogEntry> parseCatalog(Uint8List bytes) {
+    final Object? value;
+    try {
+      value = jsonDecode(utf8.decode(bytes));
+    } catch (error) {
+      throw PluginMarketException('市场目录不是有效 JSON：$error');
+    }
+    if (value is! List) {
+      throw const PluginMarketException('市场目录根节点必须是数组。');
+    }
+    final result = <PluginCatalogEntry>[];
+    final seen = <String>{};
+    for (final item in value) {
+      final entry = PluginCatalogEntry.tryParse(item);
+      if (entry == null || !seen.add(entry.id)) continue;
+      result.add(entry);
+    }
+    result.sort((a, b) {
+      final byLevel = a.level.compareTo(b.level);
+      if (byLevel != 0) return byLevel;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return List<PluginCatalogEntry>.unmodifiable(result);
+  }
+
+  Future<PluginPackageBundle> downloadPackage(
+    PluginCatalogEntry entry,
+  ) async {
+    final bytes = await _download(entry.downloadUrl, pluginPackageLimit);
+    if (bytes.length != entry.packageBytes) {
+      throw const PluginMarketException('插件包大小与市场目录不一致。');
+    }
+    if (_sha256(bytes) != entry.packageSha256) {
+      throw const PluginMarketException('插件包 SHA-256 校验失败。');
+    }
+    final bundle = validatePackage(bytes);
+    if (!_sameListing(entry.manifest, bundle.manifest)) {
+      throw const PluginMarketException('插件包清单与市场目录不一致。');
+    }
+    return bundle;
+  }
+
+  PluginPackageBundle validatePackage(Uint8List bytes) {
+    if (bytes.isEmpty || bytes.length > pluginPackageLimit) {
+      throw const PluginMarketException('插件包大小超出限制。');
+    }
+    final Archive archive;
+    try {
+      archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    } catch (error) {
+      throw PluginMarketException('插件包不是有效 ZIP：$error');
+    }
+    ArchiveFile? manifestFile;
+    final files = <String, ArchiveFile>{};
+    for (final file in archive) {
+      final name = file.name;
+      if (!_safeArchivePath(name)) {
+        throw PluginMarketException('插件包包含不安全路径：$name');
+      }
+      if (file.isSymbolicLink) {
+        throw PluginMarketException('插件包包含符号链接：$name');
+      }
+      if (!file.isFile) {
+        throw PluginMarketException('插件包根目录只允许普通文件：$name');
+      }
+      if (file.size > pluginPackageLimit) {
+        throw PluginMarketException('ZIP 条目过大：$name');
+      }
+      if (files.containsKey(name)) {
+        throw PluginMarketException('插件包包含重复条目：$name');
+      }
+      final content = file.content;
+      files[name] = file;
+      if (name == 'plugin.json') {
+        if (content.length > pluginManifestLimit) {
+          throw const PluginMarketException('plugin.json 超过 32 KiB。');
+        }
+        manifestFile = file;
+      }
+    }
+    if (manifestFile == null) {
+      throw const PluginMarketException('插件包缺少 plugin.json。');
+    }
+    final manifestBytes = Uint8List.fromList(manifestFile.content);
+    final PluginManifest manifest;
+    try {
+      manifest = PluginManifest.parse(
+        jsonDecode(utf8.decode(manifestBytes)),
+      );
+    } on FormatException catch (error) {
+      throw PluginMarketException('插件清单不是 UTF-8 JSON：$error');
+    }
+    final entryFile = files[manifest.entry];
+    if (entryFile == null) {
+      throw PluginMarketException('插件包缺少入口 ${manifest.entry}。');
+    }
+    final entryLimit = switch (manifest.level) {
+      0 => pluginThemeLimit,
+      1 || 2 || 3 => pluginWasmLimit,
+      4 => pluginNodeLimit,
+      _ => 0,
+    };
+    if (entryFile.size <= 0 || entryFile.size > entryLimit) {
+      throw PluginMarketException(
+        '${manifest.entry} 大小必须在 1 到 $entryLimit 字节之间。',
+      );
+    }
+    if (files.length != 2 ||
+        !files.keys.toSet().containsAll(<String>[
+          'plugin.json',
+          manifest.entry,
+        ])) {
+      throw const PluginMarketException(
+        '安装 ZIP 根目录只能包含 plugin.json 和该等级入口。',
+      );
+    }
+    final entryBytes = Uint8List.fromList(entryFile.content);
+    if (manifest.level == 0) {
+      final theme = LauncherThemePackage.parse(entryBytes);
+      if (theme.id != manifest.id) {
+        throw const PluginMarketException(
+          'theme.json 的 id 必须与插件清单 id 一致。',
+        );
+      }
+    }
+    return PluginPackageBundle(
+      archiveBytes: Uint8List.fromList(bytes),
+      manifestBytes: manifestBytes,
+      entryBytes: entryBytes,
+      manifest: manifest,
+      packageSha256: _sha256(bytes),
+      manifestSha256: _sha256(manifestBytes),
+      entrySha256: _sha256(entryBytes),
+    );
+  }
+
+  PluginPackageBundle validatePackageFile(String path) {
+    final file = File(path);
+    if (!file.existsSync()) {
+      throw const PluginMarketException('选择的插件包不存在。');
+    }
+    final length = file.lengthSync();
+    if (length <= 0 || length > pluginPackageLimit) {
+      throw const PluginMarketException('插件包大小超出限制。');
+    }
+    return validatePackage(file.readAsBytesSync());
+  }
+
+  Future<InstalledPlugin> install(
+    PluginPackageBundle bundle, {
+    bool replaceExisting = false,
+  }) async {
+    await _ensurePluginsRoot();
+    final manifest = bundle.manifest;
+    final zipFile = File(_zipPath(manifest.id));
+    if (await zipFile.exists() && !replaceExisting) {
+      throw const PluginMarketException('该插件 ID 已安装，请先卸载或选择更新。');
+    }
+    final installed = await listInstalled();
+    if (installed.length >= pluginMaxInstalled &&
+        !installed.any((item) => item.id == manifest.id)) {
+      throw const PluginMarketException('最多只能安装 $pluginMaxInstalled 个插件。');
+    }
+    for (final item in installed) {
+      if (item.id == manifest.id &&
+          item.manifest.author.toLowerCase() != manifest.author.toLowerCase()) {
+        throw const PluginMarketException('插件 ID 已被其他作者占用。');
+      }
+    }
+
+    final installDir = Directory(_installPath(manifest.id));
+    if (FileSystemEntity.typeSync(installDir.path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw const PluginMarketException('插件安装目录不能是符号链接。');
+    }
+    await installDir.create(recursive: true);
+    final old = installed.where((item) => item.id == manifest.id).firstOrNull;
+    final oldEntry =
+        old == null ? null : File(p.join(installDir.path, old.manifest.entry));
+    final targets = <File>[
+      zipFile,
+      File(p.join(installDir.path, 'plugin.json')),
+      File(p.join(installDir.path, manifest.entry)),
+      File(p.join(installDir.path, 'grant.json')),
+      File(p.join(installDir.path, 'settings.json')),
+      if (oldEntry != null &&
+          old != null &&
+          old.manifest.entry != manifest.entry)
+        oldEntry,
+    ];
+    final snapshots = <String, Uint8List?>{};
+    for (final target in targets) {
+      if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw PluginMarketException('插件文件不能是符号链接：${target.path}');
+      }
+      snapshots[target.path] =
+          await target.exists() ? await target.readAsBytes() : null;
+    }
+
+    try {
+      if (oldEntry != null &&
+          old != null &&
+          old.manifest.entry != manifest.entry &&
+          await oldEntry.exists()) {
+        await oldEntry.delete();
+      }
+      await _atomicWrite(zipFile, bundle.archiveBytes);
+      await _atomicWrite(
+        File(p.join(installDir.path, 'plugin.json')),
+        bundle.manifestBytes,
+      );
+      await _atomicWrite(
+        File(p.join(installDir.path, manifest.entry)),
+        bundle.entryBytes,
+      );
+      final grant = File(p.join(installDir.path, 'grant.json'));
+      if (await grant.exists()) await grant.delete();
+      final dataDir = Directory(p.join(installDir.path, 'data'));
+      if (FileSystemEntity.typeSync(dataDir.path, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw const PluginMarketException('插件 data 目录不能是符号链接。');
+      }
+      await dataDir.create(recursive: true);
+    } catch (error) {
+      for (final target in targets) {
+        try {
+          final old = snapshots[target.path];
+          if (old == null) {
+            if (await target.exists()) await target.delete();
+          } else {
+            await _atomicWrite(target, old);
+          }
+        } catch (_) {}
+      }
+      if (error is PluginMarketException) rethrow;
+      throw PluginMarketException('安装失败，已回滚：$error');
+    }
+    return InstalledPlugin(
+      manifest: manifest,
+      bundle: bundle,
+      enabled: false,
+      installDirectory: installDir.path,
+    );
+  }
+
+  Future<List<InstalledPlugin>> listInstalled() async {
+    await _ensurePluginsRoot();
+    final result = <InstalledPlugin>[];
+    final roots = <String>{pluginsRoot, preferredPluginsRoot};
+    for (final root in roots) {
+      await _scanInstalledRoot(root, result);
+    }
+    result.sort((a, b) => a.manifest.name.compareTo(b.manifest.name));
+    return List<InstalledPlugin>.unmodifiable(result);
+  }
+
+  Future<void> _scanInstalledRoot(
+    String root,
+    List<InstalledPlugin> result,
+  ) async {
+    final directory = Directory(root);
+    if (!await directory.exists()) return;
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File || p.extension(entity.path) != '.zip') continue;
+      try {
+        final id = p.basenameWithoutExtension(entity.path);
+        final length = await entity.length();
+        if (length <= 0 || length > pluginPackageLimit) continue;
+        final bundle = validatePackage(await entity.readAsBytes());
+        if (bundle.manifest.id != id) continue;
+        if (result.any((item) => item.id == id)) continue;
+        final installDir = p.join(root, id);
+        final installedManifest = File(p.join(installDir, 'plugin.json'));
+        final installedEntry = File(p.join(installDir, bundle.manifest.entry));
+        if (!await installedManifest.exists() ||
+            !await installedEntry.exists()) {
+          continue;
+        }
+        if (_sha256(await installedManifest.readAsBytes()) !=
+                bundle.manifestSha256 ||
+            _sha256(await installedEntry.readAsBytes()) != bundle.entrySha256) {
+          continue;
+        }
+        result.add(
+          InstalledPlugin(
+            manifest: bundle.manifest,
+            bundle: bundle,
+            enabled: await _isEnabled(bundle, installDir),
+            installDirectory: installDir,
+          ),
+        );
+      } catch (_) {
+        continue;
+      }
+    }
+  }
+
+  Future<void> enable(
+    String id, [
+    PluginInstallPermissions permissions = const PluginInstallPermissions(),
+  ]) async {
+    final installed = (await listInstalled()).where((item) => item.id == id);
+    if (installed.isEmpty) {
+      throw const PluginMarketException('插件尚未安装。');
+    }
+    final item = installed.first;
+    final manifest = item.manifest;
+    if (manifest.isTheme) {
+      return;
+    }
+    if (manifest.requiresFullAccess && !permissions.fullAccessApproved) {
+      throw const PluginMarketException('4 级插件需要明确确认完整系统权限。');
+    }
+    if (manifest.requiresChatAccess && !permissions.chatAccessApproved) {
+      throw const PluginMarketException('3 级插件需要明确确认聊天数据访问。');
+    }
+    final settings = await readSettings(id);
+    final grant = <String, dynamic>{
+      'enabled': true,
+      'level': manifest.level,
+      'fullAccess': manifest.requiresFullAccess,
+      'nodeFullConfirmed': manifest.requiresFullAccess,
+      'chatConfirmed': manifest.requiresChatAccess,
+      'approvedDataAccess': permissions.approvedDataAccess.isEmpty
+          ? manifest.dataAccess
+          : permissions.approvedDataAccess,
+      'epoch': _uuidLike(),
+      'packageHash': item.bundle.packageSha256,
+      'manifestHash': item.bundle.manifestSha256,
+      'entryHash': item.bundle.entrySha256,
+      'approvedCalls': permissions.approvedCalls.isEmpty
+          ? manifest.calls
+              .where(
+                (call) =>
+                    call != 'message.sendCover@1' &&
+                    call != 'message.sendImage@1',
+              )
+              .toList(growable: false)
+          : permissions.approvedCalls,
+      'approvedProviders': permissions.approvedProviders.isEmpty
+          ? manifest.provides.keys.toList(growable: false)
+          : permissions.approvedProviders,
+      'settings': settings,
+    };
+    await _atomicWrite(
+      File(p.join(item.installDirectory, 'grant.json')),
+      Uint8List.fromList(utf8.encode(jsonEncode(grant))),
+    );
+  }
+
+  Future<void> disable(String id) async {
+    final installed = (await listInstalled()).where((item) => item.id == id);
+    if (installed.isEmpty) return;
+    final grant = File(p.join(installed.first.installDirectory, 'grant.json'));
+    if (await grant.exists()) await grant.delete();
+  }
+
+  Future<void> uninstall(String id) async {
+    await _ensurePluginsRoot();
+    await disable(id);
+    final installedPlugins =
+        (await listInstalled()).where((item) => item.id == id);
+    if (installedPlugins.isEmpty) return;
+    final installedPlugin = installedPlugins.first;
+    final root = p.dirname(installedPlugin.installDirectory);
+    final zip = File(p.join(root, '$id.zip'));
+    if (await zip.exists()) await zip.delete();
+    final installDir = Directory(installedPlugin.installDirectory);
+    if (!await installDir.exists()) return;
+    for (final name in <String>{
+      'plugin.json',
+      'theme.json',
+      'plugin.wasm',
+      'plugin.js',
+      'settings.json',
+      installedPlugin.manifest.entry,
+    }) {
+      final file = File(p.join(installDir.path, name));
+      if (name == 'data') continue;
+      if (await file.exists()) await file.delete();
+    }
+  }
+
+  Future<Map<String, dynamic>> readSettings(String id) async {
+    final installed = (await listInstalled()).where((item) => item.id == id);
+    if (installed.isEmpty) return <String, dynamic>{};
+    final file = File(
+      p.join(installed.first.installDirectory, 'settings.json'),
+    );
+    if (!await file.exists()) return <String, dynamic>{};
+    try {
+      final value = jsonDecode(await file.readAsString());
+      return value is Map<String, dynamic>
+          ? Map<String, dynamic>.from(value)
+          : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  Future<void> saveSettings(String id, Map<String, dynamic> settings) async {
+    final encoded = utf8.encode(jsonEncode(settings));
+    if (encoded.length > pluginSettingsLimit) {
+      throw const PluginMarketException('插件设置超过 64 KiB。');
+    }
+    final installed = (await listInstalled()).where((item) => item.id == id);
+    if (installed.isEmpty) {
+      throw const PluginMarketException('插件尚未安装。');
+    }
+    final installDir = installed.first.installDirectory;
+    if (FileSystemEntity.typeSync(installDir, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw const PluginMarketException('插件尚未安装。');
+    }
+    final file = File(p.join(installDir, 'settings.json'));
+    await _atomicWrite(file, Uint8List.fromList(encoded));
+    final grantFile = File(p.join(installDir, 'grant.json'));
+    if (await grantFile.exists()) {
+      try {
+        final value = jsonDecode(await grantFile.readAsString());
+        if (value is Map<String, dynamic>) {
+          value['settings'] = settings;
+          await _atomicWrite(
+            grantFile,
+            Uint8List.fromList(utf8.encode(jsonEncode(value))),
+          );
+        }
+      } catch (_) {
+        await grantFile.delete();
+      }
+    }
+  }
+
+  Future<Uint8List> fetchReadme(
+    PluginCatalogEntry entry, {
+    int limit = pluginSettingsLimit,
+  }) async {
+    final readme = entry.readme;
+    if (readme == null) {
+      throw const PluginMarketException('该插件没有展示用 README。');
+    }
+    final root = catalogUrl.substring(0, catalogUrl.lastIndexOf('/') + 1);
+    final bytes = await _download('$root${readme.path}', limit);
+    if (bytes.length != readme.bytes || _sha256(bytes) != readme.sha256) {
+      throw const PluginMarketException('README 与市场目录声明不一致。');
+    }
+    return bytes;
+  }
+
+  void close() => _client.close();
+
+  Future<List<PluginCatalogEntry>?> _readCatalogCache() async {
+    final file = File(_catalogCachePath);
+    try {
+      if (!await file.exists()) return null;
+      final stat = await file.stat();
+      if (DateTime.now().difference(stat.modified) >
+          const Duration(minutes: 15)) {
+        return null;
+      }
+      if (await file.length() > pluginCatalogLimit) return null;
+      return parseCatalog(await file.readAsBytes());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Uint8List> _download(String url, int limit) async {
+    final candidates = _downloadCandidates(url);
+    var lastError = '';
+    for (final candidate in candidates) {
+      try {
+        final uri = Uri.parse(candidate);
+        if (uri.scheme != 'https' || !_allowedDownloadHost(uri.host)) {
+          continue;
+        }
+        final request = http.Request('GET', uri)
+          ..headers['User-Agent'] = 'WhaleGirl-Flutter-Launcher/0.1'
+          ..headers['Accept'] = '*/*';
+        final response =
+            await _client.send(request).timeout(const Duration(seconds: 18));
+        if (response.statusCode != 200) {
+          lastError = 'HTTP ${response.statusCode}';
+          continue;
+        }
+        final contentLength = response.contentLength;
+        if (contentLength != null && contentLength > limit) {
+          throw const PluginMarketException('下载内容超过大小限制。');
+        }
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in response.stream.timeout(
+          const Duration(seconds: 20),
+        )) {
+          if (builder.length + chunk.length > limit) {
+            throw const PluginMarketException('下载内容超过大小限制。');
+          }
+          builder.add(chunk);
+        }
+        return builder.takeBytes();
+      } catch (error) {
+        lastError = '$error';
+      }
+    }
+    throw PluginMarketException(
+      lastError.isEmpty ? '没有可用的下载地址。' : '下载失败：$lastError',
+    );
+  }
+
+  List<String> _downloadCandidates(String url) {
+    final candidates = <String>[url];
+    final uri = Uri.tryParse(url);
+    if (uri != null &&
+        uri.host == 'raw.githubusercontent.com' &&
+        uri.pathSegments.length >= 4) {
+      final owner = uri.pathSegments[0];
+      final repo = uri.pathSegments[1];
+      final branch = uri.pathSegments[2];
+      final rest = uri.pathSegments.skip(3).join('/');
+      candidates.add(
+        'https://cdn.jsdelivr.net/gh/$owner/$repo@$branch/$rest',
+      );
+    }
+    if (uri != null &&
+        (uri.host == 'raw.githubusercontent.com' ||
+            uri.host == 'github.com' ||
+            uri.host == 'objects.githubusercontent.com')) {
+      candidates.add('https://gh-proxy.com/$url');
+      candidates.add('https://ghfast.top/$url');
+    }
+    return candidates.toSet().toList(growable: false);
+  }
+
+  bool _allowedDownloadHost(String host) => const <String>{
+        'raw.githubusercontent.com',
+        'github.com',
+        'objects.githubusercontent.com',
+        'cdn.jsdelivr.net',
+        'gh-proxy.com',
+        'ghfast.top',
+      }.contains(host);
+
+  Future<void> _ensurePluginsRoot() async {
+    if (_pluginsRootResolved) return;
+    final preferred = p.join(rootDirectory, 'data', 'plugins');
+    try {
+      await _prepareWritableRoot(preferred);
+      _pluginsRoot = preferred;
+      _pluginsRootResolved = true;
+      return;
+    } on FileSystemException {
+      final local = Platform.environment['LOCALAPPDATA'];
+      final candidates = <String>[
+        if (local != null && local.isNotEmpty)
+          p.join(local, 'WhaleGirlLauncher', 'data', 'plugins'),
+        p.join(
+          rootDirectory,
+          'launcher_flutter',
+          '.runtime',
+          'data',
+          'plugins',
+        ),
+      ];
+      Object? lastError;
+      for (final fallback in candidates) {
+        try {
+          await _prepareWritableRoot(fallback);
+          _pluginsRoot = fallback;
+          _pluginsRootResolved = true;
+          return;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError ?? const PluginMarketException('没有可写的插件目录。');
+    }
+  }
+
+  Future<void> _prepareWritableRoot(String path) async {
+    await Directory(p.dirname(path)).create(recursive: true);
+    if (FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw const PluginMarketException('插件目录不能是符号链接。');
+    }
+    final directory = await Directory(path).create(recursive: true);
+    final probe = File(
+      p.join(
+        directory.path,
+        '.write-probe-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    try {
+      await probe.writeAsString('ok', flush: true);
+    } finally {
+      try {
+        if (await probe.exists()) await probe.delete();
+      } catch (_) {}
+    }
+  }
+
+  String _zipPath(String id) {
+    _requireId(id);
+    return p.join(pluginsRoot, '$id.zip');
+  }
+
+  String _installPath(String id) {
+    _requireId(id);
+    return p.join(pluginsRoot, id);
+  }
+
+  void _requireId(String id) {
+    if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
+      throw const PluginMarketException('插件 ID 无效。');
+    }
+  }
+
+  Future<bool> _isEnabled(
+    PluginPackageBundle bundle,
+    String installDir,
+  ) async {
+    final file = File(p.join(installDir, 'grant.json'));
+    if (!await file.exists()) return false;
+    try {
+      final value = jsonDecode(await file.readAsString());
+      if (value is! Map<String, dynamic> || value['enabled'] != true) {
+        return false;
+      }
+      return value['level'] == bundle.manifest.level &&
+          value['packageHash'] == bundle.packageSha256 &&
+          value['manifestHash'] == bundle.manifestSha256 &&
+          value['entryHash'] == bundle.entrySha256;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _atomicWrite(File target, Uint8List bytes) async {
+    if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw PluginMarketException('拒绝写入符号链接：${target.path}');
+    }
+    await target.parent.create(recursive: true);
+    final temporary = File(
+      '${target.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+    );
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      try {
+        await temporary.rename(target.path);
+      } on FileSystemException {
+        await target.writeAsBytes(bytes, flush: true);
+      }
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+  }
+
+  static bool _sameListing(PluginManifest a, PluginManifest b) {
+    return _deepEquals(a.raw, b.raw);
+  }
+
+  static bool _safeArchivePath(String name) {
+    if (name.isEmpty ||
+        name.startsWith('/') ||
+        name.contains('\\') ||
+        name.contains('\u0000')) {
+      return false;
+    }
+    final parts = name.split('/');
+    return parts.every(
+      (part) => part.isNotEmpty && part != '.' && part != '..',
+    );
+  }
+
+  static String _sha256(List<int> bytes) => sha256.convert(bytes).toString();
+
+  static String _uuidLike() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    final hex =
+        bytes.map((value) => value.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
+        '${hex.substring(20, 32)}';
+  }
+}
+
+bool _deepEquals(Object? left, Object? right) {
+  if (identical(left, right)) return true;
+  if (left is Map && right is Map) {
+    if (left.length != right.length) return false;
+    for (final key in left.keys) {
+      if (!right.containsKey(key) || !_deepEquals(left[key], right[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (left is List && right is List) {
+    if (left.length != right.length) return false;
+    for (var index = 0; index < left.length; index++) {
+      if (!_deepEquals(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  return left == right;
+}
+
+extension<T> on Iterable<T> {
+  T? get firstOrNull {
+    final iterator = this.iterator;
+    return iterator.moveNext() ? iterator.current : null;
+  }
+}

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
+import '../data/theme/launcher_theme_package.dart';
 import '../platform/launcher_platform.dart';
 
 enum LauncherPage {
@@ -40,6 +41,8 @@ class LauncherAppController extends ChangeNotifier {
   final LauncherApi api;
   final PluginMarketService pluginMarket;
   LauncherUiConfig _config;
+  LauncherThemePackage? activeTheme;
+  String activeThemePluginId = '';
   LauncherRuntimeSnapshot snapshot = const LauncherRuntimeSnapshot();
   LauncherPage page = LauncherPage.status;
   bool compactSidebar = false;
@@ -62,6 +65,9 @@ class LauncherAppController extends ChangeNotifier {
 
   Future<void> initialize() async {
     _config = await LauncherUiConfigStore(platform.uiConfigPath).load();
+    final theme = LauncherThemeStore(platform.dataDirectory).loadSelection();
+    activeTheme = theme?.package;
+    activeThemePluginId = theme?.pluginId ?? '';
     _appendLog('I', '启动器就绪 · ${platform.rootDirectory}');
     notifyListeners();
     await refreshStatus();
@@ -196,6 +202,33 @@ class LauncherAppController extends ChangeNotifier {
     _config = value;
     await LauncherUiConfigStore(platform.uiConfigPath).save(value);
     statusText = message ?? '外观设置已保存';
+    notifyListeners();
+  }
+
+  Future<void> applyThemePackage(
+    String pluginId,
+    List<int> bytes,
+  ) async {
+    final package = LauncherThemePackage.parse(bytes);
+    if (package.id != pluginId) {
+      throw const LauncherThemeException('theme.json 的 id 必须与插件清单 id 一致。');
+    }
+    validateThemeAgainstPalette(package);
+    await LauncherThemeStore(platform.dataDirectory).save(
+      package,
+      pluginId: pluginId,
+    );
+    activeTheme = package;
+    activeThemePluginId = pluginId;
+    statusText = '已应用主题 ${package.name}';
+    notifyListeners();
+  }
+
+  Future<void> clearThemePackage() async {
+    await LauncherThemeStore(platform.dataDirectory).clear();
+    activeTheme = null;
+    activeThemePluginId = '';
+    statusText = '已恢复内置外观';
     notifyListeners();
   }
 

@@ -170,6 +170,9 @@ class _PluginsPageState extends State<PluginsPage> {
     return null;
   }
 
+  bool _effectiveEnabled(InstalledPlugin item) =>
+      item.manifest.isTheme ? c.activeThemePluginId == item.id : item.enabled;
+
   Future<void> _showDocs() async {
     await showDialog<void>(
       context: context,
@@ -367,6 +370,7 @@ class _PluginsPageState extends State<PluginsPage> {
     final manifest = item.manifest;
     if (manifest.isTheme) {
       await market.enable(item.id);
+      await c.applyThemePackage(item.id, item.bundle.entryBytes);
       await _refresh();
       if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       return;
@@ -412,6 +416,9 @@ class _PluginsPageState extends State<PluginsPage> {
     setState(() => _busyId = item.id);
     try {
       await market.disable(item.id);
+      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
+        await c.clearThemePackage();
+      }
       await _refresh();
       if (mounted) setState(() => _status = '已停用 ${item.manifest.name}。');
     } catch (error) {
@@ -434,6 +441,9 @@ class _PluginsPageState extends State<PluginsPage> {
     if (!confirmed) return;
     setState(() => _busyId = item.id);
     try {
+      if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
+        await c.clearThemePackage();
+      }
       await market.uninstall(item.id);
       await _refresh();
       if (mounted) setState(() => _status = '已卸载 ${item.manifest.name}。');
@@ -677,13 +687,13 @@ class _PluginsPageState extends State<PluginsPage> {
                             Navigator.pop(dialogContext, 'settings'),
                       ),
                       LauncherButton(
-                        installed.enabled ? '停用' : '启用',
-                        kind: installed.enabled
+                        _effectiveEnabled(installed) ? '停用' : '启用',
+                        kind: _effectiveEnabled(installed)
                             ? LauncherButtonKind.ghost
                             : LauncherButtonKind.primary,
                         onPressed: () => Navigator.pop(
                           dialogContext,
-                          installed.enabled ? 'disable' : 'enable',
+                          _effectiveEnabled(installed) ? 'disable' : 'enable',
                         ),
                       ),
                       LauncherButton(
@@ -758,7 +768,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   '${item.id} · v${item.manifest.version} · ${item.manifest.author}',
                 ),
                 const SizedBox(height: 4),
-                Small(item.enabled ? '当前已启用' : '当前已停用'),
+                Small(_effectiveEnabled(item) ? '当前已启用' : '当前已停用'),
                 const SizedBox(height: 14),
                 Small(
                   item.manifest.description.isEmpty
@@ -786,13 +796,13 @@ class _PluginsPageState extends State<PluginsPage> {
                       onPressed: () => Navigator.pop(dialogContext, 'settings'),
                     ),
                     LauncherButton(
-                      item.enabled ? '停用' : '启用',
-                      kind: item.enabled
+                      _effectiveEnabled(item) ? '停用' : '启用',
+                      kind: _effectiveEnabled(item)
                           ? LauncherButtonKind.ghost
                           : LauncherButtonKind.primary,
                       onPressed: () => Navigator.pop(
                         dialogContext,
-                        item.enabled ? 'disable' : 'enable',
+                        _effectiveEnabled(item) ? 'disable' : 'enable',
                       ),
                     ),
                     LauncherButton(
@@ -1087,6 +1097,7 @@ class _PluginsPageState extends State<PluginsPage> {
                 width: width,
                 child: _InstalledCard(
                   item: item,
+                  enabled: _effectiveEnabled(item),
                   busy: _busyId == item.id,
                   onOpen: () {
                     final entry = _catalog
@@ -1098,8 +1109,9 @@ class _PluginsPageState extends State<PluginsPage> {
                       _openInstalledDetail(item);
                     }
                   },
-                  onToggle: () =>
-                      item.enabled ? _disablePlugin(item) : _enablePlugin(item),
+                  onToggle: () => _effectiveEnabled(item)
+                      ? _disablePlugin(item)
+                      : _enablePlugin(item),
                   onSettings: () => _openSettings(item),
                 ),
               ),
@@ -1230,6 +1242,7 @@ class _CatalogCard extends StatelessWidget {
 class _InstalledCard extends StatelessWidget {
   const _InstalledCard({
     required this.item,
+    required this.enabled,
     required this.busy,
     required this.onOpen,
     required this.onToggle,
@@ -1237,6 +1250,7 @@ class _InstalledCard extends StatelessWidget {
   });
 
   final InstalledPlugin item;
+  final bool enabled;
   final bool busy;
   final VoidCallback onOpen;
   final VoidCallback onToggle;
@@ -1280,12 +1294,12 @@ class _InstalledCard extends StatelessWidget {
                 width: 7,
                 height: 7,
                 decoration: BoxDecoration(
-                  color: item.enabled ? colors.ok : colors.idle,
+                  color: enabled ? colors.ok : colors.idle,
                   shape: BoxShape.circle,
                 ),
               ),
               const SizedBox(width: 6),
-              Small(item.enabled ? '已启用' : '已停用'),
+              Small(enabled ? '已启用' : '已停用'),
               const Spacer(),
               LauncherButton(
                 '设置',
@@ -1294,8 +1308,8 @@ class _InstalledCard extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               LauncherButton(
-                item.enabled ? '停用' : '启用',
-                kind: item.enabled
+                enabled ? '停用' : '启用',
+                kind: enabled
                     ? LauncherButtonKind.top
                     : LauncherButtonKind.primary,
                 onPressed: busy ? null : onToggle,

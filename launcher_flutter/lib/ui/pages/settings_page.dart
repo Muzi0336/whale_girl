@@ -989,6 +989,31 @@ class _SettingsPageState extends State<SettingsPage> {
           const Small(
             '只影响启动器界面。背景图、模糊和透明度继续写入现有 launcher-ui.json。',
           ),
+          if (c.activeTheme != null) ...<Widget>[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: colors.fieldBg,
+                border: Border.all(color: colors.line),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.palette_outlined, size: 18, color: colors.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Small(
+                      '当前主题：${c.activeTheme!.name} · '
+                      '${c.activeThemePluginId}',
+                      color: colors.text2,
+                    ),
+                  ),
+                  Small('在插件市场启停', color: colors.muted),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           LauncherCheckbox(
             value: _appearance.isDark,

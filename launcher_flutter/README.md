@@ -17,6 +17,9 @@
 - 插件市场读取真实 `index-v5.json`，支持镜像下载、大小和 SHA-256 校验
 - 插件 ZIP 只允许 `plugin.json` 与该等级入口，拒绝路径穿越、重复条目和符号链接
 - 插件安装、设置、启用、停用和卸载会在本地保留可回滚快照
+- 0 级主题插件源码与 ZIP 原样兼容：`theme.json` 白名单、主题 ID 一致性、明暗合成、对比度门槛和安全色保护
+- 主题可覆盖字体、字号缩放、圆角、间距、弹窗底色/描边；`Ok/Warn/Bad` 状态色不可覆盖
+- 系统拒绝写入原 `data/plugins` 时，会自动回退到用户可写目录，原配置目录仍优先读取
 
 ## 验证
 
@@ -24,10 +27,16 @@
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' analyze
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' test
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build bundle
+& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build windows
 ```
 
-Windows 构建还要求安装 Visual Studio 2022 Build Tools，并勾选
-`Desktop development with C++` 工作负载。
+当前机器使用最小化 Visual Studio Build Tools：
+
+```text
+C:\BuildTools\VS2022
+MSVC 14.44
+Windows SDK 10.0.22621.0
+```
 
 在线市场冒烟测试：
 

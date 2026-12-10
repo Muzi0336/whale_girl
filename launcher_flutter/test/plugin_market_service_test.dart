@@ -105,6 +105,18 @@ void main() {
     expect(entries.single.id, 'test-tool');
     expect(entries.single.packageBytes, 1024);
   });
+
+  test('validates level-0 theme id against plugin manifest', () {
+    final valid = service.validatePackage(_themeZip());
+    expect(valid.manifest.level, 0);
+    expect(valid.manifest.id, 'test-theme');
+
+    final mismatch = _themeZip(themeId: 'other-theme');
+    expect(
+      () => service.validatePackage(mismatch),
+      throwsA(isA<PluginMarketException>()),
+    );
+  });
 }
 
 Uint8List _pluginZip() {
@@ -135,3 +147,41 @@ String _manifestJson() => const JsonEncoder.withIndent('  ').convert(
         'calls': <String>[],
       },
     );
+
+Uint8List _themeZip({String themeId = 'test-theme'}) {
+  final archive = Archive()
+    ..addFile(ArchiveFile.string('plugin.json', _themeManifestJson()))
+    ..addFile(
+      ArchiveFile.string(
+        'theme.json',
+        jsonEncode(<String, dynamic>{
+          'schema': 1,
+          'id': themeId,
+          'name': '测试主题',
+          'colors': <String, dynamic>{
+            'accent': '#86ADFF',
+            'background': '#080C12',
+            'surface': '#0F151E',
+            'text': '#F4F7FA',
+          },
+          'metrics': <String, dynamic>{'corner': 14},
+        }),
+      ),
+    );
+  return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+}
+
+String _themeManifestJson() => jsonEncode(<String, dynamic>{
+      'format': 'whale-plugin/1',
+      'level': 0,
+      'id': 'test-theme',
+      'name': '测试主题',
+      'author': 'Codex',
+      'version': '1.0.0',
+      'minAppVersion': '4.3.0',
+      'description': '测试主题。',
+      'entry': 'theme.json',
+      'runtime': 'theme-data',
+      'provides': <String, dynamic>{},
+      'calls': <String>[],
+    });

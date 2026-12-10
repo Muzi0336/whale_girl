@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/theme/launcher_theme_package.dart';
 import '../ui/tokens/launcher_tokens.dart';
 
 class LauncherTheme extends InheritedWidget {
@@ -7,11 +8,13 @@ class LauncherTheme extends InheritedWidget {
     super.key,
     required this.colors,
     required this.config,
+    this.tokens = const LauncherChromeTokens(),
     required super.child,
   });
 
   final LauncherColors colors;
   final dynamic config;
+  final LauncherChromeTokens tokens;
 
   static LauncherTheme of(BuildContext context) {
     final theme = context.dependOnInheritedWidgetOfExactType<LauncherTheme>();
@@ -21,17 +24,22 @@ class LauncherTheme extends InheritedWidget {
 
   @override
   bool updateShouldNotify(LauncherTheme oldWidget) =>
-      colors != oldWidget.colors || config != oldWidget.config;
+      colors != oldWidget.colors ||
+      config != oldWidget.config ||
+      tokens != oldWidget.tokens;
 }
 
-ThemeData buildLauncherTheme(LauncherColors c) {
+ThemeData buildLauncherTheme(
+  LauncherColors c, {
+  LauncherChromeTokens tokens = const LauncherChromeTokens(),
+}) {
   final base = ThemeData(
     brightness:
         c.bg.computeLuminance() < 0.5 ? Brightness.dark : Brightness.light,
     useMaterial3: true,
     visualDensity: VisualDensity.compact,
     scaffoldBackgroundColor: c.bg,
-    fontFamily: 'Microsoft YaHei UI',
+    fontFamily: tokens.fontFamily,
     fontFamilyFallback: const <String>[
       'Microsoft YaHei',
       'Segoe UI',
@@ -48,7 +56,7 @@ ThemeData buildLauncherTheme(LauncherColors c) {
     textTheme: base.textTheme.apply(
       bodyColor: c.text,
       displayColor: c.text,
-      fontFamily: 'Microsoft YaHei UI',
+      fontFamily: tokens.fontFamily,
     ),
     dividerColor: c.line,
     iconTheme: IconThemeData(color: c.muted, size: 17),
@@ -78,15 +86,21 @@ ThemeData buildLauncherTheme(LauncherColors c) {
       hintStyle: TextStyle(color: c.dim, fontSize: LauncherTokens.field),
       labelStyle: TextStyle(color: c.muted, fontSize: LauncherTokens.label),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(LauncherTokens.radiusField),
+        borderRadius: BorderRadius.circular(
+          tokens.radius(LauncherTokens.radiusField),
+        ),
         borderSide: BorderSide(color: c.fieldBorder),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(LauncherTokens.radiusField),
+        borderRadius: BorderRadius.circular(
+          tokens.radius(LauncherTokens.radiusField),
+        ),
         borderSide: BorderSide(color: c.fieldBorder),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(LauncherTokens.radiusField),
+        borderRadius: BorderRadius.circular(
+          tokens.radius(LauncherTokens.radiusField),
+        ),
         borderSide: BorderSide(color: c.accent),
       ),
     ),

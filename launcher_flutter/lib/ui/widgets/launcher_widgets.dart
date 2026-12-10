@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/config/launcher_ui_config.dart';
+import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
 import '../tokens/launcher_tokens.dart';
 import '../../app/launcher_theme.dart' show LauncherTheme;
 
@@ -22,6 +24,7 @@ class H1 extends StatelessWidget {
         fontWeight: FontWeight.w700,
         height: 1.15,
         letterSpacing: -0.3,
+        shadows: _textHalo(context, color ?? c.text),
       ),
     );
   }
@@ -44,6 +47,7 @@ class H2 extends StatelessWidget {
         color: color ?? c.text,
         fontSize: LauncherTokens.h2,
         fontWeight: FontWeight.w600,
+        shadows: _textHalo(context, color ?? c.text),
       ),
     );
   }
@@ -63,6 +67,7 @@ class Label extends StatelessWidget {
         color: color ?? c.text2,
         fontSize: LauncherTokens.label,
         fontWeight: FontWeight.w600,
+        shadows: _textHalo(context, color ?? c.text2),
       ),
     );
   }
@@ -88,6 +93,7 @@ class Small extends StatelessWidget {
         color: color ?? c.muted,
         fontSize: LauncherTokens.small,
         height: 1.45,
+        shadows: _textHalo(context, color ?? c.muted),
       ),
     );
   }
@@ -108,6 +114,7 @@ class ValueText extends StatelessWidget {
         color: color ?? c.text,
         fontSize: LauncherTokens.value,
         fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+        shadows: _textHalo(context, color ?? c.text),
       ),
     );
   }
@@ -134,13 +141,14 @@ class LauncherCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final tokens = LauncherTheme.of(context).tokens;
     return Container(
       margin: margin,
       padding: padding,
       decoration: BoxDecoration(
         color: color ?? c.cardBg,
         border: Border.all(color: borderColor ?? c.cardBorder),
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(tokens.radius(radius)),
       ),
       child: child,
     );
@@ -166,17 +174,24 @@ class LauncherChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final tokens = LauncherTheme.of(context).tokens;
     final fg = selected ? c.text : c.text2;
     return Material(
       color: selected ? c.accentDim : c.chipBg,
-      borderRadius: BorderRadius.circular(LauncherTokens.radiusChip),
+      borderRadius: BorderRadius.circular(
+        tokens.radius(LauncherTokens.radiusChip),
+      ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(LauncherTokens.radiusChip),
+        borderRadius: BorderRadius.circular(
+          tokens.radius(LauncherTokens.radiusChip),
+        ),
         child: Container(
-          padding: padding,
+          padding: _scalePadding(padding, tokens),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(LauncherTokens.radiusChip),
+            borderRadius: BorderRadius.circular(
+              tokens.radius(LauncherTokens.radiusChip),
+            ),
             border: Border.all(
                 color: selected ? c.accent.withValues(alpha: 0.55) : c.line),
           ),
@@ -209,6 +224,7 @@ class LauncherButton extends StatelessWidget {
     this.padding,
     this.minWidth,
     this.danger = false,
+    this.showLabel = true,
   });
 
   final String label;
@@ -218,10 +234,12 @@ class LauncherButton extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final double? minWidth;
   final bool danger;
+  final bool showLabel;
 
   @override
   Widget build(BuildContext context) {
     final c = LauncherTheme.of(context).colors;
+    final tokens = LauncherTheme.of(context).tokens;
     final enabled = onPressed != null;
     Color bg;
     Color fg;
@@ -246,22 +264,24 @@ class LauncherButton extends StatelessWidget {
             : kind == LauncherButtonKind.primary
                 ? LauncherTokens.padPrimary
                 : LauncherTokens.padGhost);
+    final scaledEdge = _scalePadding(edge, tokens);
+    final scaledRadius = tokens.radius(radius);
     return Opacity(
       opacity: enabled ? 1 : 0.43,
       child: Material(
         color: bg,
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(scaledRadius),
         child: InkWell(
           onTap: onPressed,
-          borderRadius: BorderRadius.circular(radius),
+          borderRadius: BorderRadius.circular(scaledRadius),
           hoverColor: kind == LauncherButtonKind.primary
               ? c.primaryHover
               : c.ghostHover,
           child: Container(
             constraints: BoxConstraints(minWidth: minWidth ?? 0, minHeight: 31),
-            padding: edge,
+            padding: scaledEdge,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: BorderRadius.circular(scaledRadius),
               border: kind == LauncherButtonKind.top
                   ? null
                   : Border.all(
@@ -277,14 +297,15 @@ class LauncherButton extends StatelessWidget {
                   Icon(icon, size: 15, color: fg),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: LauncherTokens.control,
-                    fontWeight: FontWeight.w600,
+                if (showLabel)
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: LauncherTokens.control,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -517,26 +538,45 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              H1(title),
-              if (subtitle != null) ...<Widget>[
-                const SizedBox(height: 6),
-                Small(subtitle!, maxLines: 2),
-              ],
-            ],
-          ),
-        ),
-        if (actions.isNotEmpty) ...<Widget>[
-          const SizedBox(width: 16),
-          Wrap(spacing: 8, runSpacing: 8, children: actions),
+        H1(title),
+        if (subtitle != null) ...<Widget>[
+          const SizedBox(height: 6),
+          Small(subtitle!, maxLines: 2),
         ],
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackActions = actions.isNotEmpty && constraints.maxWidth < 920;
+        if (stackActions) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              heading,
+              const SizedBox(height: 12),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: actions,
+              ),
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(child: heading),
+            if (actions.isNotEmpty) ...<Widget>[
+              const SizedBox(width: 16),
+              Wrap(spacing: 8, runSpacing: 8, children: actions),
+            ],
+          ],
+        );
+      },
     );
   }
 }
@@ -605,9 +645,13 @@ class PageScroll extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = LauncherTheme.of(context).tokens;
     return Scrollbar(
       child: SingleChildScrollView(
-        padding: padding ?? LauncherTokens.pagePadding,
+        padding: _scalePadding(
+          padding ?? LauncherTokens.pagePadding,
+          tokens,
+        ),
         child: child,
       ),
     );
@@ -665,6 +709,10 @@ Future<bool> showAppDialog(
   bool danger = false,
 }) async {
   final c = LauncherTheme.of(context).colors;
+  final tokens = LauncherTheme.of(context).tokens;
+  final themed = !danger;
+  final surface = themed ? tokens.dialogSurface ?? c.popupBg : c.popupBg;
+  final border = themed ? tokens.dialogBorder ?? c.cardBorder : c.cardBorder;
   final result = await showDialog<bool>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.55),
@@ -675,9 +723,9 @@ Future<bool> showAppDialog(
         width: 460,
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
-          color: c.popupBg,
-          border: Border.all(color: c.cardBorder),
-          borderRadius: BorderRadius.circular(LauncherTokens.radiusDialog),
+          color: surface,
+          border: Border.all(color: border),
+          borderRadius: BorderRadius.circular(tokens.dialogCornerBase),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -711,4 +759,43 @@ Future<bool> showAppDialog(
     ),
   );
   return result ?? false;
+}
+
+EdgeInsetsGeometry _scalePadding(
+  EdgeInsetsGeometry value,
+  LauncherChromeTokens tokens,
+) {
+  if ((tokens.spacingScale - 1).abs() < 0.001) return value;
+  if (value is EdgeInsets) {
+    return EdgeInsets.fromLTRB(
+      value.left * tokens.spacingScale,
+      value.top * tokens.spacingScale,
+      value.right * tokens.spacingScale,
+      value.bottom * tokens.spacingScale,
+    );
+  }
+  if (value is EdgeInsetsDirectional) {
+    return EdgeInsetsDirectional.fromSTEB(
+      value.start * tokens.spacingScale,
+      value.top * tokens.spacingScale,
+      value.end * tokens.spacingScale,
+      value.bottom * tokens.spacingScale,
+    );
+  }
+  return value;
+}
+
+List<Shadow>? _textHalo(BuildContext context, Color color) {
+  final config = LauncherTheme.of(context).config;
+  if (config is! LauncherUiConfig || config.backdrop == '') return null;
+  if (config.textHalo != true) return null;
+  final darkText = color.computeLuminance() > 0.5;
+  return <Shadow>[
+    Shadow(
+      blurRadius: 4,
+      color: darkText
+          ? Colors.black.withValues(alpha: 0.40)
+          : Colors.white.withValues(alpha: 0.36),
+    ),
+  ];
 }

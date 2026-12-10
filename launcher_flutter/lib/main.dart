@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
@@ -6,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import 'app/launcher_controller.dart';
 import 'app/launcher_theme.dart';
 import 'data/config/launcher_ui_config.dart';
+import 'data/theme/launcher_theme_package.dart';
 import 'platform/launcher_platform.dart';
 import 'ui/shell/launcher_shell.dart';
 import 'ui/tokens/launcher_tokens.dart';
@@ -18,8 +20,10 @@ Future<void> main() async {
     await windowManager.ensureInitialized();
     const options = WindowOptions(
       size: Size(LauncherTokens.windowWidth, LauncherTokens.windowHeight),
-      minimumSize:
-          Size(LauncherTokens.minWindowWidth, LauncherTokens.minWindowHeight),
+      minimumSize: Size(
+        LauncherTokens.minWindowWidth,
+        LauncherTokens.minWindowHeight,
+      ),
       center: true,
       title: '鲸鲸',
       backgroundColor: Colors.transparent,
@@ -38,6 +42,15 @@ Future<void> main() async {
     initialConfig: config,
   );
   await controller.initialize();
+  final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
+  if (requestedPage != null) {
+    for (final page in LauncherPage.values) {
+      if (page.name == requestedPage) {
+        controller.selectPage(page);
+        break;
+      }
+    }
+  }
   runApp(LauncherApp(controller: controller));
 }
 
@@ -68,14 +81,47 @@ class LauncherApp extends StatelessWidget {
               alpha: controller.config.backdropOpacity,
             ),
           ),
+          cardBg: colors.cardBg.withValues(
+            alpha: controller.config.surfaceOpacity,
+          ),
+          ghostBg: colors.ghostBg.withValues(
+            alpha: controller.config.surfaceOpacity,
+          ),
+          fieldBg: colors.fieldBg.withValues(
+            alpha: controller.config.surfaceOpacity,
+          ),
+          popupBg: colors.popupBg.withValues(
+            alpha: math.max(controller.config.surfaceOpacity, 0.88),
+          ),
+          surface3: colors.surface3.withValues(
+            alpha: controller.config.surfaceOpacity,
+          ),
         );
+        final tokens = controller.activeTheme == null
+            ? const LauncherChromeTokens()
+            : LauncherChromeTokens.fromPackage(controller.activeTheme!);
+        final themed = controller.activeTheme == null
+            ? merged
+            : applyThemePackage(merged, controller.activeTheme!);
         return LauncherTheme(
-          colors: merged,
+          colors: themed,
           config: controller.config,
+          tokens: tokens,
           child: MaterialApp(
             title: '鲸鲸',
             debugShowCheckedModeBanner: false,
-            theme: buildLauncherTheme(merged),
+            theme: buildLauncherTheme(themed, tokens: tokens),
+            builder: (context, child) {
+              final media = MediaQuery.of(context);
+              return MediaQuery(
+                data: media.copyWith(
+                  textScaler: TextScaler.linear(
+                    media.textScaler.scale(1) * tokens.fontScale,
+                  ),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
             home: LauncherShell(controller: controller),
           ),
         );

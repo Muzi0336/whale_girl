@@ -44,6 +44,7 @@ class LauncherShell extends StatelessWidget {
                       });
                     }
                     return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
                         _Sidebar(controller: controller, compact: compact),
                         Container(width: 1, color: colors.line),
@@ -125,6 +126,7 @@ class _TopBar extends StatelessWidget {
     final colors = LauncherTheme.of(context).colors;
     final snap = controller.snapshot;
     final running = snap.nodeUp || controller.kernelOwned;
+    final dense = MediaQuery.sizeOf(context).width < 1120;
     return Container(
       height: LauncherTokens.topBarHeight,
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -154,15 +156,17 @@ class _TopBar extends StatelessWidget {
           ),
           const SizedBox(width: 11),
           const H2('鲸鲸'),
-          const SizedBox(width: 9),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: colors.surface3,
-              borderRadius: BorderRadius.circular(6),
+          if (!dense) ...<Widget>[
+            const SizedBox(width: 9),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+              decoration: BoxDecoration(
+                color: colors.surface3,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Small('v${controller.version}'),
             ),
-            child: Small('v${controller.version}'),
-          ),
+          ],
           const SizedBox(width: 16),
           Container(width: 1, height: 20, color: colors.line),
           const SizedBox(width: 16),
@@ -259,7 +263,13 @@ class _TopBar extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    running ? '内核运行中' : '内核未启动',
+                    dense
+                        ? running
+                            ? '运行中'
+                            : '未启动'
+                        : running
+                            ? '内核运行中'
+                            : '内核未启动',
                     style: TextStyle(
                         color: colors.text2,
                         fontSize: LauncherTokens.body,
@@ -299,7 +309,7 @@ class _TopBar extends StatelessWidget {
           _TopIcon(
             icon: Icons.restart_alt_rounded,
             tooltip: '重启',
-            label: '重启',
+            label: dense ? null : '重启',
             onTap: controller.isBusy
                 ? null
                 : () async {
@@ -317,6 +327,7 @@ class _TopBar extends StatelessWidget {
             running ? '停止' : '启动',
             icon: Icons.power_settings_new_rounded,
             kind: LauncherButtonKind.primary,
+            showLabel: !dense,
             onPressed: controller.isBusy
                 ? null
                 : () async {

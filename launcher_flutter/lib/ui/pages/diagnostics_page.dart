@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -91,25 +94,251 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   }
 
   Future<void> _showUiaCheck() async {
-    await showAppDialog(
-      context,
+    if (!c.platform.isWindows) {
+      await showAppDialog(
+        context,
+        title: 'UIA 自检',
+        body: '当前平台不使用 Windows UIA 微信桥接。',
+        confirm: '知道了',
+      );
+      return;
+    }
+    final python = p.join(
+      c.platform.rootDirectory,
+      'runtime',
+      'python',
+      'python.exe',
+    );
+    final script = p.join(
+      c.platform.rootDirectory,
+      'scripts',
+      'tools',
+      'uia-check.py',
+    );
+    if (!File(python).existsSync() || !File(script).existsSync()) {
+      await showAppDialog(
+        context,
+        title: 'UIA 自检失败',
+        body: '缺少内置 Python 或 scripts/tools/uia-check.py，未执行检查。',
+        confirm: '知道了',
+        danger: true,
+      );
+      return;
+    }
+    await _runAndShow(
       title: 'UIA 自检',
-      body: c.platform.isWindows
-          ? 'UIA 自检命令入口已预留。正式执行前会检查运行时、脚本和微信窗口状态，只返回真实结果。'
-          : '当前平台不使用 Windows UIA 微信桥接。',
-      confirm: '知道了',
-      cancel: '关闭',
+      executable: python,
+      args: <String>[script],
+      timeout: const Duration(seconds: 60),
     );
   }
 
-  Future<void> _maintenance(String title, String body) async {
-    await showAppDialog(
-      context,
-      title: title,
-      body: body,
-      confirm: '知道了',
-      cancel: '关闭',
+  Future<void> _runAndShow({
+    required String title,
+    required String executable,
+    required List<String> args,
+    Duration timeout = const Duration(minutes: 5),
+  }) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await Process.run(
+        executable,
+        args,
+        workingDirectory: c.platform.rootDirectory,
+        runInShell: false,
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+        environment: <String, String>{
+          'PYTHONIOENCODING': 'utf-8',
+          'PYTHONUTF8': '1',
+          'PYTHONUNBUFFERED': '1',
+        },
+      ).timeout(timeout);
+      final output = '${result.stdout}${result.stderr}'.trim();
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: title,
+        body: output.isEmpty
+            ? '命令结束，退出码 ${result.exitCode}。'
+            : '退出码 ${result.exitCode}\n\n$output',
+        confirm: '知道了',
+        danger: result.exitCode != 0,
+      );
+    } on TimeoutException {
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: '$title超时',
+        body: '命令超过 ${timeout.inSeconds} 秒仍未完成。',
+        confirm: '知道了',
+        danger: true,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: '$title失败',
+        body: '$error',
+        confirm: '知道了',
+        danger: true,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _backupMemory() async {
+    final node = c.platform.nodeRuntime;
+    final script =
+        p.join(c.platform.rootDirectory, 'scripts', 'memory-tool.js');
+    if (!File(node).existsSync() &&
+        !const <String>{'node', 'node.exe'}.contains(node)) {
+      await showAppDialog(
+        context,
+        title: '备份失败',
+        body: '找不到 Node 运行时。',
+        confirm: '知道了',
+        danger: true,
+      );
+      return;
+    }
+    final location = await getSaveLocation(
+      suggestedName:
+          'whale-memory-${DateTime.now().toIso8601String().substring(0, 10)}.json',
+      acceptedTypeGroups: const <XTypeGroup>[
+        XTypeGroup(label: '记忆备份', extensions: <String>['json']),
+      ],
     );
+    if (location == null || !mounted) return;
+    await _runAndShow(
+      title: '备份记忆',
+      executable: node,
+      args: <String>[script, 'export', location.path],
+    );
+  }
+
+  Future<void> _restoreMemory() async {
+    final location = await openFile(
+      acceptedTypeGroups: const <XTypeGroup>[
+        XTypeGroup(label: '记忆备份', extensions: <String>['json']),
+      ],
+    );
+    if (location == null || !mounted) return;
+    final confirmed = await showAppDialog(
+      context,
+      title: '恢复记忆',
+      body: '将恢复：${location.path}\n\n'
+          '恢复前会先停止由启动器接管的内核与桥接，并确认端口关闭。'
+          '外部启动的内核不会被强行终止。',
+      confirm: '恢复',
+      cancel: '取消',
+      danger: true,
+    );
+    if (!confirmed) return;
+    await c.stopAll();
+    if (await _portStillOpen()) {
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: '恢复已取消',
+        body: '端口仍未关闭，未写入记忆。请关闭外部启动的内核后重试。',
+        confirm: '知道了',
+        danger: true,
+      );
+      return;
+    }
+    await _runAndShow(
+      title: '恢复记忆',
+      executable: c.platform.nodeRuntime,
+      args: <String>[
+        p.join(c.platform.rootDirectory, 'scripts', 'memory-tool.js'),
+        'restore',
+        location.path,
+      ],
+    );
+    if (!mounted) return;
+    final restart = await showAppDialog(
+      context,
+      title: '恢复完成',
+      body: '现在重新启动内核和桥接吗？',
+      confirm: '立即启动',
+      cancel: '稍后',
+    );
+    if (restart) await c.startAll();
+  }
+
+  Future<void> _factoryReset() async {
+    final first = await showAppDialog(
+      context,
+      title: '重置全部',
+      body: '会清空聊天记忆、API Key、人设调教、主人名单、网关令牌和设置。\n\n'
+          '重置前会尽量创建备份，但仍不可当作可靠归档。',
+      confirm: '继续',
+      cancel: '取消',
+      danger: true,
+    );
+    if (!first || !mounted) return;
+    final second = await showAppDialog(
+      context,
+      title: '最后确认',
+      body: '确定恢复出厂设置吗？这个操作不可撤销。',
+      confirm: '确定重置',
+      cancel: '取消',
+      danger: true,
+    );
+    if (!second) return;
+    if (!mounted) return;
+    if (!c.platform.isWindows) {
+      await showAppDialog(
+        context,
+        title: '当前平台不支持',
+        body: '现有 factory-reset.ps1 只适用于 Windows。Linux/macOS 重置流程尚未提供安全的等价脚本。',
+        confirm: '知道了',
+        danger: true,
+      );
+      return;
+    }
+    await c.stopAll();
+    if (await _portStillOpen()) {
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: '重置已取消',
+        body: '端口仍未关闭，未删除数据。',
+        confirm: '知道了',
+        danger: true,
+      );
+      return;
+    }
+    await _runAndShow(
+      title: '重置全部',
+      executable: 'powershell.exe',
+      args: <String>[
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        p.join(c.platform.rootDirectory, 'scripts', 'factory-reset.ps1'),
+        '-Yes',
+        '-NoStart',
+      ],
+    );
+  }
+
+  Future<bool> _portStillOpen() async {
+    try {
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        c.snapshot.port,
+        timeout: const Duration(milliseconds: 600),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   List<String> _filteredLogs() {
@@ -456,25 +685,16 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             children: <Widget>[
               LauncherButton(
                 '备份记忆',
-                onPressed: () => _maintenance(
-                  '备份记忆',
-                  '记忆备份会调用现有 scripts/memory-tool.js。执行链路与文件选择器已预留，下一阶段接入真实导出。',
-                ),
+                onPressed: _busy ? null : _backupMemory,
               ),
               LauncherButton(
                 '恢复记忆',
-                onPressed: () => _maintenance(
-                  '恢复记忆',
-                  '恢复前必须先停止内核并确认端口关闭。这里不会在框架阶段写入或覆盖任何记忆数据。',
-                ),
+                onPressed: _busy ? null : _restoreMemory,
               ),
               LauncherButton(
                 '重置全部',
                 danger: true,
-                onPressed: () => _maintenance(
-                  '重置全部',
-                  '危险操作入口已预留。正式实现会要求两次明确确认，并在停止服务、确认端口关闭后才执行。',
-                ),
+                onPressed: _busy ? null : _factoryReset,
               ),
             ],
           );

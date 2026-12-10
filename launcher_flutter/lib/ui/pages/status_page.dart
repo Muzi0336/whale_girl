@@ -160,10 +160,14 @@ class _StatusPageState extends State<StatusPage> {
                     action: LauncherButton('重试', onPressed: _refreshRecent),
                   )
                 else if (_recent.isEmpty)
-                  const _StateMessage(
-                    icon: Icons.hourglass_empty_rounded,
-                    title: '内核没起，看不到消息。',
-                    body: '启动后会在这里显示最近 10 条动态。',
+                  _StateMessage(
+                    icon: snap.nodeUp
+                        ? Icons.inbox_outlined
+                        : Icons.hourglass_empty_rounded,
+                    title: snap.nodeUp ? '暂无最近动态。' : '内核没起，看不到消息。',
+                    body: snap.nodeUp
+                        ? '有新聊天或处理结果后会显示最近 10 条动态。'
+                        : '启动后会在这里显示最近 10 条动态。',
                   )
                 else
                   for (final item in _recent.take(10))
