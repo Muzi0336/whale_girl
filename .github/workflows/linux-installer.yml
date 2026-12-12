@@ -31,8 +31,6 @@ jobs:
       build: ${{ steps.gate.outputs.build }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - id: gate
         shell: bash
         run: |
@@ -179,6 +177,7 @@ jobs:
       - name: 上传 Linux 测试包
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: whale-girl-linux-${{ steps.ver.outputs.version }}
           path: |
             artifacts/linux/*.deb
@@ -191,6 +190,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: whale-girl-release-linux-${{ steps.ver.outputs.version }}
           path: |
             artifacts/linux/*.deb

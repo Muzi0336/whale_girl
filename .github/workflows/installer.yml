@@ -59,8 +59,6 @@ jobs:
       build: ${{ steps.gate.outputs.build }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - id: gate
         shell: bash
         run: |
@@ -106,17 +104,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: 安装 Flutter Action 所需的 unzip
-        shell: pwsh
-        run: choco install unzip -y --no-progress
-
-      - name: Flutter 3.50.2（构建 Windows 启动器）
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.50.2'
-          cache: true
 
       - name: 环境版本
         shell: pwsh
@@ -179,6 +166,27 @@ jobs:
 
       # 运行环境（node.exe + CPython embeddable + 桥接依赖）每次从零装要 6~10 分钟，
       # 缓存能让失败的运行快速重试。键里带 RUNTIME_CACHE_VERSION，要强制重建就改它。
+      # 仅精确匹配。签名前保存，恢复后仍检查版本、文件并重新签名。
+      - name: 恢复未签名启动器
+        id: launcher
+        uses: actions/cache/restore@v4
+        with:
+          path: launcher_flutter/build/windows/x64/runner/Release
+          key: launcher-win2022-x64-3.50.2-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/**', '.github/workflows/installer.yml') }}
+
+      - name: 安装 Flutter Action 所需的 unzip
+        if: steps.launcher.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
+      - name: Flutter 3.50.2（构建 Windows 启动器）
+        if: steps.launcher.outputs.cache-hit != 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: false
+
       - name: 缓存运行环境（python + node.exe + 指纹）
         id: runtime-cache
         uses: actions/cache@v4
@@ -199,25 +207,36 @@ jobs:
           restore-keys: |
             whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}
 
-      - name: 构建运行环境（node.exe + CPython 3.12 + 桥接依赖）
+      - name: 构建 Flutter 启动器与运行环境
         shell: pwsh
         env:
-          CACHE_HIT: ${{ steps.runtime-cache.outputs.cache-hit }}
+          LAUNCHER_HIT: ${{ steps.launcher.outputs.cache-hit }}
+          CL: /MP
+          CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: |
-          Write-Output "缓存命中：$env:CACHE_HIT"
-          # 构建机在境外，用官方 PyPI；国内镜像只在本地手动构建时用
-          pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
+          $runtime = Start-Job -WorkingDirectory $PWD.Path -ScriptBlock {
+            pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
+            if ($LASTEXITCODE -ne 0) { throw "运行环境构建失败：$LASTEXITCODE" }
+          }
+          try {
+            if ($env:LAUNCHER_HIT -ne 'true') {
+              pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version
+              if ($LASTEXITCODE -ne 0) { throw "启动器构建失败：$LASTEXITCODE" }
+            }
+            Receive-Job $runtime -Wait -ErrorAction Stop
+            if ($runtime.State -ne 'Completed') { throw '运行环境构建未完成' }
+          } finally {
+            Remove-Job $runtime -Force
+          }
 
       - name: 下载 VB-CABLE 官方驱动（校验签名，不安装）
         shell: pwsh
         run: pwsh -NoProfile -File scripts/fetch-vb-cable.ps1
 
-      - name: 构建 Flutter 启动器
+      - name: 校验启动器文件与版本
         shell: pwsh
         run: |
-          # 构建脚本只临时改 pubspec 版本，结束后恢复源码；生成物里的版本资源保持发布版本。
-          $release = (pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version | Select-Object -Last 1).Trim()
-          if ($LASTEXITCODE -ne 0) { Write-Output '::error title=Flutter 启动器构建失败::build-windows.ps1 退出码非 0'; exit 1 }
+          $release = 'launcher_flutter/build/windows/x64/runner/Release'
           $releaseExe = Join-Path $release 'WhaleLauncher.exe'
           if (-not (Test-Path $releaseExe)) { throw "Flutter 产物缺少 WhaleLauncher.exe：$release" }
 
@@ -239,6 +258,13 @@ jobs:
             throw "启动器 ProductVersion 是 $($exe.VersionInfo.ProductVersion)，预期 $env:version"
           }
           Write-Output ("Flutter 启动器：{0:N0} KB，产品版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.ProductVersion)
+
+      - name: 保存未签名启动器
+        if: steps.launcher.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: launcher_flutter/build/windows/x64/runner/Release
+          key: ${{ steps.launcher.outputs.cache-primary-key }}
 
       # ---------- 签名（第 1 轮：启动器）----------
       # 顺序不能反：启动器必须先签、后编译安装包，否则包里嵌的还是未签名 exe。
@@ -611,8 +637,6 @@ jobs:
           Invoke-Setup '首次安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-install.log')
 
           # 新包不会再生成这些，手工造出来模拟 4.0.1 的老目录。
-          # data\ 必须一起建：它是程序首次运行时才 mkdir 的，安装器没有 [Dirs] 段不会创建它；
-          # 不建的话下面 Set-Content 直接报 "Could not find a part of the path"，测的是崩溃不是行为。
           Write-Output '覆盖烟测：第 2 步，伪造 4.0.1 残留与用户数据'
           foreach ($d in @("$dir\data", "$dir\data\plugins", "$dir\data\flutter_assets", "$dir\personas", "$dir\resources", "$dir\runtime\vb-cable")) {
             New-Item -ItemType Directory -Force -Path $d | Out-Null
@@ -735,6 +759,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: whale-girl-setup-windows-${{ steps.ver.outputs.version }}
           path: |
             artifacts/setup/*.exe
@@ -785,6 +810,7 @@ jobs:
         if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
+          compression-level: 0
           name: whale-girl-release-windows-${{ steps.ver.outputs.version }}
           path: |
             artifacts/setup/*.exe
