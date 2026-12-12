@@ -1,8 +1,7 @@
 name: installer
 
-# 完整安装包在 GitHub 上构建：Python + Node 内置，.NET 10 桌面运行时随包、
-# 目标机缺失时由安装器请求管理员授权后静默安装。本机不出包 —— 产物全部来自
-# Actions runner，这样才能挂代码签名证书，也让「这个包是谁出的」有据可查。
+# 完整安装包在 GitHub 上构建：Flutter 启动器 + Python + Node 内置。
+# 默认安装到 ProgramData\WhaleGirl，安装器需要管理员权限；data\ 单独授予用户写权限。
 #
 # 触发：
 #   · main：推送 main 后执行版本判断和必要构建
@@ -98,7 +97,7 @@ jobs:
       - name: 检出
         uses: actions/checkout@v4
 
-      # 版本和仓库别的地方对齐：Node 24、Python 3.12、.NET 10 SDK
+      # 版本和仓库别的地方对齐：Node 24、Python 3.12、Flutter 3.50.2
       - name: Node 24（构建机用，取 node.exe 进包）
         uses: actions/setup-node@v4
         with:
@@ -109,18 +108,19 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: .NET 10 SDK（编译启动器）
-        uses: actions/setup-dotnet@v4
+      - name: Flutter 3.50.2（编译 Flutter 启动器）
+        uses: subosito/flutter-action@v2
         with:
-          dotnet-version: '10.0.x'
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
 
       - name: 环境版本
         shell: pwsh
         run: |
           node -v
           python -c "import sys; print(sys.version)"
-          dotnet --version
-          dotnet --list-sdks
+          flutter --version
 
       - name: 解析版本号
         id: ver
@@ -155,9 +155,8 @@ jobs:
         run: |
           $need = @(
             'installer/whale.iss',
-            'launcher/WhaleLauncher.csproj',
+            'launcher_flutter/pubspec.yaml',
             'scripts/build-runtime.ps1',
-            'scripts/fetch-dotnet-runtime.ps1',
             'scripts/sign-windows.ps1',
             'server.js',
             'package.json'
@@ -206,20 +205,13 @@ jobs:
           # 构建机在境外，用官方 PyPI；国内镜像只在本地手动构建时用
           pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
 
-      - name: 下载 .NET 10 桌面运行时安装包（随安装包分发）
-        shell: pwsh
-        run: pwsh -NoProfile -File scripts/fetch-dotnet-runtime.ps1
-
       - name: 下载 VB-CABLE 官方驱动（校验签名，不安装）
         shell: pwsh
         run: pwsh -NoProfile -File scripts/fetch-vb-cable.ps1
 
-      - name: 发布启动器（framework-dependent 单文件）
+      - name: 构建 Flutter 启动器
         shell: pwsh
         run: |
-          # 版本号必须从这里注入：csproj 里的 4.0.2 只是本机默认值。
-          # 不传的话 CI 出的 exe 文件属性会永远停在 csproj 那个值，
-          # 和安装包 / release-manifest.json 对不上。
           $packageVersion = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
           $metaArgs = @('windows')
           if ($env:GITHUB_REF_TYPE -eq 'tag') { $metaArgs += @('--tag', $env:GITHUB_REF_NAME) }
@@ -227,23 +219,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '版本元数据无效' }
           $meta = $metaJson | ConvertFrom-Json
           if ($meta.version -ne $env:version) { throw '工作流版本与package版本不一致' }
-          dotnet publish launcher/WhaleLauncher.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:PublishSingleFile=true `
-            "-p:Version=$($meta.version)" `
-            "-p:FileVersion=$($meta.fileVersion)" `
-            "-p:AssemblyVersion=$($meta.fileVersion)" `
-            "-p:ProductVersion=$($meta.productVersion)" `
-            -o launcher/publish `
-            --nologo
-          if ($LASTEXITCODE -ne 0) { Write-Output '::error title=启动器发布失败::dotnet publish 退出码非 0'; exit 1 }
-          Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
+          Push-Location launcher_flutter
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'flutter pub get 失败' }
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'flutter build windows 失败' }
+          Pop-Location
+          Copy-Item launcher_flutter/build/windows/x64/runner/Release/whale_launcher.exe .\WhaleLauncher.exe -Force
           $exe = Get-Item .\WhaleLauncher.exe
-          if ($exe.VersionInfo.FileVersion -ne $meta.fileVersion) { throw '启动器实际FileVersion与预期不一致' }
-          if ($exe.VersionInfo.ProductVersion -ne $meta.productVersion) { throw '启动器实际ProductVersion与预期不一致' }
-          Write-Output ("启动器：{0:N0} KB，文件版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.FileVersion)
+          if (-not $exe.VersionInfo.ProductVersion.StartsWith($meta.version, [StringComparison]::Ordinal)) {
+            throw "Flutter 启动器 ProductVersion=$($exe.VersionInfo.ProductVersion)，预期 $($meta.version)"
+          }
+          Write-Output ("Flutter 启动器：{0:N0} KB，产品版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.ProductVersion)
 
       # ---------- 签名（第 1 轮：启动器）----------
       # 顺序不能反：启动器必须先签、后编译安装包，否则包里嵌的还是未签名 exe。
@@ -291,7 +278,6 @@ jobs:
             exit 1
           }
           Copy-Item $signed[0].FullName .\WhaleLauncher.exe -Force
-          Copy-Item $signed[0].FullName .\launcher\publish\WhaleLauncher.exe -Force
           $sig = Get-AuthenticodeSignature .\WhaleLauncher.exe
           Write-Output "启动器签名：$($sig.Status) / $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') {
@@ -392,7 +378,7 @@ jobs:
           if (-not $exe) { Write-Output '::error title=产物缺失::artifacts/setup 下没有安装包'; exit 1 }
           pwsh -NoProfile -File scripts/sign-windows.ps1 -Path $exe.FullName
 
-      # 真装一遍再卸：只检查 exe 大小证明不了「包里真有 python/node/.NET」，
+      # 真装一遍再卸：只检查 exe 大小证明不了「包里真有 python/node/Flutter」，
       # 这一步会把安装包装进临时目录、逐个核对文件、跑一次 import，再静默卸载。
       - name: 安装烟测（静默安装 → 核对文件 → 卸载）
         shell: pwsh
@@ -407,7 +393,7 @@ jobs:
           # 必须用 Start-Process：Inno 的 setup.exe 是 GUI 子系统程序，
           # 用 & 调用时 PowerShell 不等待、也不设 $LASTEXITCODE，会误判成失败。
           #
-          # 但不能用 -Wait：一旦安装器卡住（等某个对话框 / 装 .NET 运行时 / 文件被占），
+          # 但不能用 -Wait：一旦安装器卡住（等某个对话框 / 文件被占），
           # 这一步会一直挂到 job 超时（90 分钟），而且什么都看不到（日志在 runner 上）。
           # 所以显式 WaitForExit(超时) + 杀进程 + 把安装日志尾巴写进运行摘要。
           function Invoke-Quiet([string]$exe, [string[]]$arguments, [int]$timeoutSec, [string]$label, [string]$logPath) {
@@ -443,6 +429,12 @@ jobs:
 
           $expect = @(
             'WhaleLauncher.exe',
+            'flutter_windows.dll',
+            'window_manager_plugin.dll',
+            'url_launcher_windows_plugin.dll',
+            'data\app.so',
+            'data\icudtl.dat',
+            'data\flutter_assets\AssetManifest.bin',
             'server.js',
             'docs\插件免责声明.md',
             'docs\插件市场规范.md',
@@ -495,21 +487,9 @@ jobs:
             exit 1
           }
 
-          # 随包的 .NET 运行时安装包：安装器发现本机已经有 .NET 10 桌面运行时，就会
-          # 把这个 57MB 的 exe 删掉（见 installer/whale.iss 的 CurStepChanged）。
-          # runner 上装了 .NET 10 SDK，所以这里经常是「文件不在」——不能直接当成失败，
-          # 要分清楚是「被安装器删掉了」还是「压根没进包」。
-          $dotnetInstaller = Join-Path $dir 'runtime\dotnet\windowsdesktop-runtime-10-win-x64.exe'
-          if (Test-Path $dotnetInstaller) {
-            Write-Output ("随包 .NET 运行时安装包在：{0:N1} MB" -f ((Get-Item $dotnetInstaller).Length / 1MB))
-          } else {
-            $runtime = @(Get-ChildItem 'C:\Program Files\dotnet\shared\Microsoft.WindowsDesktop.App' -Directory -ErrorAction SilentlyContinue |
-                Where-Object Name -match '^10\.' | Sort-Object Name)
-            if ($runtime.Count -eq 0) {
-              Write-Output '::error title=安装后缺文件::runtime\dotnet\windowsdesktop-runtime-10-win-x64.exe 不在，而且本机也没有 .NET 10 桌面运行时（说明它压根没进包）'
-              exit 1
-            }
-            Write-Output "随包 .NET 安装包已被安装器删除（本机已有 .NET 10 桌面运行时 $($runtime[-1].Name)），符合预期"
+          if (Test-Path (Join-Path $dir 'runtime\dotnet')) {
+            Write-Output '::error title=旧运行时残留::Flutter 安装包不应再包含 runtime\dotnet'
+            exit 1
           }
           # wheelhouse 是构建缓存，文件必须一个都不进包。
           # 只查目录会误报：Inno 会按源树建出空目录（0 字节），那是无害的。
@@ -676,7 +656,7 @@ jobs:
           if (-not $setup) { Write-Output '::error title=产物缺失::没有安装包可上传'; exit 1 }
           $mb = [math]::Round($setup.Length / 1MB, 1)
           if ($setup.Length -lt 100MB) {
-            Write-Output "::error title=产物可疑::安装包只有 $mb MB，正常应在 150~300MB（python+node+.NET 都在里面）"
+            Write-Output "::error title=产物可疑::安装包只有 $mb MB，正常应在 120~280MB（python+node+Flutter 都在里面）"
             exit 1
           }
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
@@ -714,7 +694,7 @@ jobs:
           "| 安装包签名 | $signState |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           "| 启动器签名 | $($launcherSig.Status) |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           "| 内置运行时 | Node $(& .\runtime\node.exe -v) / CPython $((& .\runtime\python\python.exe -c 'import sys;print(sys.version.split()[0])')) |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          "| 目标框架 | net10.0-windows（framework-dependent，缺 .NET 10 时安装器提权装） |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          "| 启动器 | Flutter 3.50.2（Windows x64） |" | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
           if ($sig.Status -ne 'Valid') {
             '未签名：没有配置签名（SignPath 变量 / PFX secrets）。配置步骤见 `docs/打包与签名.md`。' | Out-File $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
