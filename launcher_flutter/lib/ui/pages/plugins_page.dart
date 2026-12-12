@@ -50,6 +50,7 @@ class _PluginsPageState extends State<PluginsPage> {
   String? _busyId;
   bool _loading = true;
   bool _disclaimerAccepted = false;
+  bool _disclaimerReadComplete = false;
   bool _pluginsEnabled = false;
   bool _accepting = false;
   String _status = '正在读取市场目录…';
@@ -60,6 +61,7 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   void initState() {
     super.initState();
+    _detailScroll.addListener(_updateDisclaimerReadState);
     _refresh();
   }
 
@@ -67,6 +69,7 @@ class _PluginsPageState extends State<PluginsPage> {
   void dispose() {
     _search.dispose();
     _listScroll.dispose();
+    _detailScroll.removeListener(_updateDisclaimerReadState);
     _detailScroll.dispose();
     super.dispose();
   }
@@ -225,7 +228,12 @@ class _PluginsPageState extends State<PluginsPage> {
       if (!await _loadDisclaimerAcknowledgement()) {
         throw StateError('保存后确认状态不一致，请重试');
       }
-      if (mounted) setState(() => _disclaimerAccepted = true);
+      if (mounted) {
+        setState(() {
+          _disclaimerAccepted = true;
+          _documentTitle = null;
+        });
+      }
     } catch (error) {
       if (mounted) {
         await showAppDialog(context,
@@ -318,10 +326,31 @@ class _PluginsPageState extends State<PluginsPage> {
         setState(() {
           _documentTitle = name;
           _documentText = text;
+          if (name == '插件免责声明') _disclaimerReadComplete = false;
         });
+        if (_detailScroll.hasClients) _detailScroll.jumpTo(0);
+        if (name == '插件免责声明') {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _updateDisclaimerReadState();
+          });
+        }
       }
     } catch (error) {
       if (mounted) setState(() => _status = '文档读取失败：$error');
+    }
+  }
+
+  void _updateDisclaimerReadState() {
+    if (!mounted ||
+        _documentTitle != '插件免责声明' ||
+        _disclaimerReadComplete ||
+        !_detailScroll.hasClients) {
+      return;
+    }
+    final position = _detailScroll.position;
+    if (position.maxScrollExtent <= 0 ||
+        position.pixels >= position.maxScrollExtent - 2) {
+      setState(() => _disclaimerReadComplete = true);
     }
   }
 
@@ -923,6 +952,22 @@ class _PluginsPageState extends State<PluginsPage> {
                       if (mounted) setState(() => _status = '链接打开失败');
                     }
                   }),
+              if (_documentTitle == '插件免责声明' && !_disclaimerAccepted) ...[
+                const SizedBox(height: 18),
+                Small(
+                    _disclaimerReadComplete ? '已阅读到底部，可以确认。' : '请向下滚动到免责声明底部。'),
+                const SizedBox(height: 10),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LauncherButton(
+                    '我已阅读并理解',
+                    kind: LauncherButtonKind.primary,
+                    onPressed: _disclaimerReadComplete && !_accepting
+                        ? _acceptDisclaimer
+                        : null,
+                  ),
+                ),
+              ],
             ]))),
       if (_settingsItem == null &&
           _documentTitle == null &&
@@ -958,10 +1003,6 @@ class _PluginsPageState extends State<PluginsPage> {
                       const SizedBox(height: 12),
                       LauncherButton('阅读完整免责声明',
                           onPressed: () => _showDocument('插件免责声明')),
-                      const SizedBox(height: 12),
-                      LauncherButton('我已阅读并理解，继续使用',
-                          kind: LauncherButtonKind.primary,
-                          onPressed: _accepting ? null : _acceptDisclaimer),
                     ])),
           ),
         )))),

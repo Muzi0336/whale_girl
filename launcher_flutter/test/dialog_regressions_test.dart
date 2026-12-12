@@ -230,9 +230,10 @@ void main() {
     await settleIo(tester);
     await tester.pumpAndSettle();
     expect(find.text('插件免责声明'), findsOneWidget);
-    await tester.tap(find.text('← 返回插件市场'));
+    await tester.drag(
+        find.byType(SingleChildScrollView).last, const Offset(0, -5000));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('我已阅读并理解，继续使用'));
+    await tester.tap(find.text('我已阅读并理解'));
     await settleIo(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
@@ -240,14 +241,14 @@ void main() {
     expect(find.text('免责声明确认失败'), findsOneWidget);
     await tester.tap(find.text('知道了'));
     await tester.pumpAndSettle();
-    expect(find.text('我已阅读并理解，继续使用'), findsOneWidget);
+    expect(find.text('我已阅读并理解'), findsOneWidget);
     fail = false;
-    await tester.tap(find.text('我已阅读并理解，继续使用'));
+    await tester.tap(find.text('我已阅读并理解'));
     await settleIo(tester);
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pumpAndSettle();
-    expect(find.text('我已阅读并理解，继续使用'), findsNothing);
+    expect(find.text('我已阅读并理解'), findsNothing);
     expect(writes, 2);
     await tester.tap(find.text('已安装'));
     await tester.pumpAndSettle();

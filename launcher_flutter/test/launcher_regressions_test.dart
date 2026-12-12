@@ -139,13 +139,13 @@ void main() {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump();
-    expect(find.text('我已阅读并理解，继续使用'), findsOneWidget);
+    expect(find.text('阅读完整免责声明'), findsOneWidget);
     await tester.tap(find.text('侧栏'));
     await tester.pump();
     expect(navigation, 1);
     await tester.tapAt(const Offset(790, 20));
     await tester.pump();
-    expect(find.text('我已阅读并理解，继续使用'), findsOneWidget);
+    expect(find.text('阅读完整免责声明'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     c.dispose();
     await tester.runAsync(() async {

@@ -1,8 +1,8 @@
 ; 鲸鲸 4.0 — 安装脚本（Inno Setup 7）
 ;
 ; 设计要点：
-;   1. 装到 %LOCALAPPDATA%\Programs\鲸鲸，**安装过程零 UAC**；
-;   2. Flutter 启动器（WhaleLauncher.exe）默认以当前用户权限运行；
+;   1. 新安装默认装到 C:\ProgramData\WhaleGirl，安装器需要管理员权限；
+;   2. 仅 data\ 授予普通用户修改权限，程序文件保持管理员保护；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
 ;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）。
@@ -26,10 +26,10 @@ AppId={{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=鲸鲸
-DefaultDirName={localappdata}\Programs\WhaleGirl
+DefaultDirName={commonappdata}\WhaleGirl
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ; 覆盖安装：升级时由 Restart Manager 检测占用，弹窗让用户关掉正在运行的鲸鲸再继续。
 ; RestartApplications 必须 No —— 装完 [Run] 段已经会拉起启动器，让 Inno 再拉一次会开两个。
 UsePreviousAppDir=yes
@@ -53,7 +53,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\{#AppExe}
 ; 安装包自己的图标：编译期读，不进包（所以 launcher 源码不进包也不影响）
-SetupIconFile={#SrcDir}\launcher\Assets\app.ico
+SetupIconFile={#SrcDir}\launcher_flutter\windows\runner\resources\app_icon.ico
 SetupLogging=yes
 
 [Languages]
@@ -61,8 +61,10 @@ Name: "chinese"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
-Name: "phoneconsole"; Description: "预装手机远程控制"; GroupDescription: "附加任务："
-Name: "phoneconsole\tailscale"; Description: "从官网下载并安装 Tailscale（需要联网）"
+
+[Dirs]
+; ProgramData 的安装目录由管理员保护；只有用户数据目录需要运行期写入。
+Name: "{app}\data"; Permissions: users-modify
 
 ; 覆盖安装前先清掉「只有旧版本才有」的东西。Inno 在装文件之前统一处理这一段。
 ; 绝不能在这里放用户数据或运行期库：删不掉（进程占用）会让整次安装失败。
@@ -86,7 +88,7 @@ Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
 ; 旧测试版把 Key 放在独立的第 3 步，新版在第 2 步显示 Key。
-Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: phoneconsole
+Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"
 
 ; 注意：这里绝不能写 *.zip。CPython embeddable 的标准库就是
 ; runtime\python\python312.zip，排掉它用户装完 python 直接报
@@ -98,11 +100,11 @@ Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: p
 ; （4.0 的 CI 烟测就是这么发现 comtypes.tools 缺文件的）。
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Flutter 引擎和插件 DLL 必须和 EXE 同级，否则 Windows 在进入 wWinMain 前就找不到入口依赖。
-Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; Flutter 资源、AOT 库、ICU 数据和语音适配器属于程序运行时，不进入用户 data\。
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
 Source: "..\scripts\tools\uia-diag.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -110,24 +112,23 @@ Source: "..\scripts\migrate-memory.js"; DestDir: "{app}\scripts"; Flags: ignorev
 Source: "..\scripts\migrate\import-4.0.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\scripts\migrate\upgrade-maintenance.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
-Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 Source: "..\config\config.example.json"; DestDir: "{app}\config"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\NOTICE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE"; Flags: ignoreversion
+Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
       Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: phoneconsole
-Source: "..\scripts\install-tailscale.ps1"; Flags: dontcopy
+Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
@@ -141,11 +142,12 @@ Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"; Tasks: phoneconsole
+Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"
 
 [Run]
 Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（安装包在「VB-CABLE虚拟声卡」文件夹里；VB-Audio Donationware）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
 Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall skipifsilent runasoriginaluser
+Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "安装手机远程控制（Tailscale，会打开可见窗口，可取消）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
 
 [UninstallDelete]
 ; 安装标记只在安装目录存在；卸载时清掉，避免残留目录被误认成安装态。
@@ -158,13 +160,12 @@ Type: filesandordirs; Name: "{app}\examples"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\assets"
 Type: filesandordirs; Name: "{app}\launcher_runtime"
+Type: filesandordirs; Name: "{app}\docs"
 ; 安装目录内的 data 属于用户数据：卸载时保留，只清运行时垃圾
 Type: filesandordirs; Name: "{app}\data\media-cache"
 ; 用户备份默认保留，重装时仍可恢复。
 
 [Code]
-var
-  TailscaleNeedsRestart: Boolean;
 
 { ── 升级 / 卸载前关掉正在运行的鲸鲸 ──────────────────────────────
   Setup 段的 CloseApplications=yes 走的是 Restart Manager。旧版启动器默认提权，
@@ -267,48 +268,6 @@ begin
               '请手动退出鲸鲸（任务管理器结束 WhaleLauncher.exe）后重试。';
 end;
 
-procedure InstallTailscale;
-var
-  Architecture, Parameters: String;
-  ExitCode: Integer;
-begin
-  if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\Tailscale') then
-    Exit;
-
-  if IsArm64 then
-    Architecture := 'arm64'
-  else
-    Architecture := 'amd64';
-
-  try
-    ExtractTemporaryFile('install-tailscale.ps1');
-    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-      ExpandConstant('{tmp}\install-tailscale.ps1') + '" -Architecture ' + Architecture;
-    if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      Parameters, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode, nil) then
-    begin
-      Log('Tailscale 安装返回：' + IntToStr(ExitCode));
-      if (ExitCode = 0) or (ExitCode = 3010) then
-      begin
-        TailscaleNeedsRestart := ExitCode = 3010;
-        Exit;
-      end;
-    end
-    else
-      Log('无法启动 Tailscale 安装脚本：' + IntToStr(ExitCode));
-  except
-    Log('Tailscale 安装出错：' + GetExceptionMessage);
-  end;
-
-  SuppressibleMsgBox('鲸鲸已安装。Tailscale 未装好，若要使用手机远程控制，请联网后双击' + #13#10 +
-    ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd') + '。', mbInformation, MB_OK, IDOK);
-end;
-
-function NeedRestart: Boolean;
-begin
-  Result := TailscaleNeedsRestart;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
@@ -333,8 +292,6 @@ begin
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');
 
-    if WizardIsTaskSelected('phoneconsole\tailscale') then
-      InstallTailscale();
   end;
 end;
 
