@@ -17,6 +17,11 @@ name: installer
 
 on:
   workflow_dispatch:
+    inputs:
+      cold_launcher:
+        description: 忽略未签名启动器缓存，验证完整编译路径
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags:
@@ -39,7 +44,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RUNTIME_CACHE_VERSION: v2
+  RUNTIME_CACHE_VERSION: v3
+  FLUTTER_VERSION: '3.50.2'
   PYTHONUTF8: '1'
   PYTHONIOENCODING: utf-8
   # 签名走哪条路（仓库 Settings → Variables 里改）：
@@ -96,6 +102,7 @@ jobs:
 
       # 版本和仓库别的地方对齐：Node 24、Python 3.12、Flutter 3.50.2
       - name: Node 24（构建机用，取 node.exe 进包）
+        id: node
         uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -164,31 +171,17 @@ jobs:
         shell: pwsh
         run: node scripts/release-check.js
 
-      # 运行环境（node.exe + CPython embeddable + 桥接依赖）每次从零装要 6~10 分钟，
-      # 缓存能让失败的运行快速重试。键里带 RUNTIME_CACHE_VERSION，要强制重建就改它。
-      # 仅精确匹配。签名前保存，恢复后仍检查版本、文件并重新签名。
+      # 仅匹配 Windows 构建输入，不因文档、测试、macOS 或打包烟测改动而重编。
+      # 缓存签名前的现成启动器；恢复后仍检查版本、文件并重新签名。
       - name: 恢复未签名启动器
         id: launcher
+        if: ${{ !inputs.cold_launcher }}
         uses: actions/cache/restore@v4
         with:
           path: launcher_flutter/build/windows/x64/runner/Release
-          key: launcher-win2022-x64-3.50.2-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/**', '.github/workflows/installer.yml') }}
-
-      - name: 安装 Flutter Action 所需的 unzip
-        if: steps.launcher.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: choco install unzip -y --no-progress
-
-      - name: Flutter 3.50.2（构建 Windows 启动器）
-        if: steps.launcher.outputs.cache-hit != 'true'
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: '3.50.2'
-          cache: false
+          key: launcher-win2022-x64-${{ env.FLUTTER_VERSION }}-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/lib/**', 'launcher_flutter/assets/**', 'launcher_flutter/windows/**', 'launcher_flutter/pubspec.*', 'launcher_flutter/scripts/build-windows.ps1', 'launcher_flutter/scripts/setup-windows-ci.ps1') }}
 
       - name: 缓存运行环境（python + node.exe + 指纹）
-        id: runtime-cache
         uses: actions/cache@v4
         with:
           # wheelhouse 不进缓存：命中时用不到它（脚本看 .built 直接跳过），
@@ -198,29 +191,25 @@ jobs:
             runtime/node.exe
             runtime/manifest.json
             runtime/.built
-          # key 故意不带脚本哈希：带了的话改一行注释缓存就全废。
-          # 依赖版本 / Python 版本变了由 build-runtime.ps1 里的 .built 指纹识别，
-          # 真要强制重建就改上面的 RUNTIME_CACHE_VERSION。
-          key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}
-          # 上一次的 key 带过脚本哈希，这里做前缀匹配，把老缓存也吃进来，
-          # 免得这次提交白跑一遍冷构建。
-          restore-keys: |
-            whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}
+          key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('scripts/build-runtime.ps1', 'vendor/MANIFEST.sha256') }}
 
       - name: 构建 Flutter 启动器与运行环境
         shell: pwsh
         env:
           LAUNCHER_HIT: ${{ steps.launcher.outputs.cache-hit }}
-          CL: /MP
+          CL: /MP4
           CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: |
+          $flutter = if ($env:LAUNCHER_HIT -ne 'true') {
+            & launcher_flutter/scripts/setup-windows-ci.ps1 -Version $env:FLUTTER_VERSION
+          }
           $runtime = Start-Job -WorkingDirectory $PWD.Path -ScriptBlock {
             pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
             if ($LASTEXITCODE -ne 0) { throw "运行环境构建失败：$LASTEXITCODE" }
           }
           try {
-            if ($env:LAUNCHER_HIT -ne 'true') {
-              pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version
+            if ($flutter) {
+              pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version -Flutter $flutter -SkipClean -VerboseBuild
               if ($LASTEXITCODE -ne 0) { throw "启动器构建失败：$LASTEXITCODE" }
             }
             Receive-Job $runtime -Wait -ErrorAction Stop
@@ -260,7 +249,7 @@ jobs:
           Write-Output ("Flutter 启动器：{0:N0} KB，产品版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.ProductVersion)
 
       - name: 保存未签名启动器
-        if: steps.launcher.outputs.cache-hit != 'true'
+        if: ${{ !inputs.cold_launcher && steps.launcher.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: launcher_flutter/build/windows/x64/runner/Release
@@ -418,9 +407,8 @@ jobs:
           if (-not $exe) { Write-Output '::error title=产物缺失::artifacts/setup 下没有安装包'; exit 1 }
           pwsh -NoProfile -File scripts/sign-windows.ps1 -Path $exe.FullName
 
-      # 真装一遍再卸：只检查 exe 大小证明不了「包里真有 python/node/flutter」，
-      # 这一步会把安装包装进临时目录、逐个核对文件、跑一次 import，再静默卸载。
-      - name: 安装烟测（静默安装 → 核对文件 → 卸载）
+      # 真装一遍、逐个核对文件并测试 Python；后续覆盖测试沿用这份安装。
+      - name: 安装烟测（静默安装 → 核对文件 → 验证运行时）
         shell: pwsh
         run: |
           $setup = (Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1).FullName
@@ -457,7 +445,7 @@ jobs:
 
           # 手机远控文件随本体安装；安装器本身不做任何网络下载。
           $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS="!desktopicon"', "/DIR=$dir", "/LOG=$log")
-          Write-Output '阶段 1/5 静默安装…'
+          Write-Output '阶段 1/4 静默安装…'
           $proc = Invoke-Quiet $setup $installArgs 900 '静默安装' $log
           Write-Output "安装程序退出码：$($proc.ExitCode)"
           if ($proc.ExitCode -ne 0) {
@@ -465,7 +453,7 @@ jobs:
             if (Test-Path $log) { Get-Content $log -Tail 40 }
             exit 1
           }
-          Write-Output '阶段 2/5 核对文件…'
+          Write-Output '阶段 2/4 核对文件…'
 
           $expect = @(
             'WhaleLauncher.exe',
@@ -544,10 +532,10 @@ jobs:
             exit 1
           }
 
-          Write-Output '阶段 3/5 包内 node…'
+          Write-Output '阶段 3/4 包内 node…'
           Write-Output "包内 Node：$(& (Join-Path $dir 'runtime\node.exe') -v)"
 
-          Write-Output '阶段 4/5 包内 Python import…'
+          Write-Output '阶段 4/4 包内 Python import…'
           # 同样加超时：import uiautomation 在某些无交互会话里会等 COM，一挂就是几十分钟。
           # 注意别用 Start-Process -ArgumentList '-c','import ...'：PowerShell 会把数组按空格
           # 拼成一条命令行，`-c` 后面带空格的代码会被拆开，python 收到的是 `-c import`，
@@ -577,40 +565,11 @@ jobs:
             exit 1
           }
 
-          Write-Output '阶段 5/5 静默卸载…'
-          $unins = Join-Path $dir 'unins000.exe'
-          if (Test-Path $unins) {
-            # 卸载器也会留日志（/LOG），超时时把它尾巴写进运行摘要——不然只能干瞪眼
-            $uninsLog = Join-Path $env:RUNNER_TEMP 'whale-smoke-uninstall.log'
-            $uninsProc = Start-Process $unins `
-                -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$uninsLog" -PassThru
-            if (-not $uninsProc.WaitForExit(180000)) {
-              $tmp = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like '_iu*' -or $_.ProcessName -like 'unins*' } |
-                  ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ', '
-              try { $uninsProc.Kill() } catch { }
-              $tail = if (Test-Path $uninsLog) { (Get-Content $uninsLog -Tail 60) -join "`n" } else { '（没有卸载日志）' }
-              # 运行摘要从外面（API）读不到，注解能读——所以把日志尾巴压成一行塞进 ::error，
-              # 这样「卸载卡在哪」不用再看 runner 上的文件。
-              $tailOneLine = if (Test-Path $uninsLog) { (@(Get-Content $uninsLog -Tail 8) -join ' | ') } else { '（没有卸载日志）' }
-              if ($tailOneLine.Length -gt 1200) { $tailOneLine = $tailOneLine.Substring($tailOneLine.Length - 1200) }
-              $left = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue).Count
-              '### 静默卸载超时（180s）' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              '' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              "残留进程：$tmp；剩余文件：$left" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              '```' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              $tail | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              '```' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Write-Output ("::error title=静默卸载超时::180s；残留进程 {0}；剩余文件 {1}；日志尾：{2}" -f $tmp, $left, $tailOneLine)
-              exit 1
-            }
-          }
-          Start-Sleep -Seconds 2
-          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-          Write-Output '安装/卸载烟测通过'
+          Write-Output '全新安装烟测通过；保留安装供覆盖升级测试'
 
       # 覆盖升级：不卸载旧版，直接双击新包装到原目录。装完不能留着旧版本才有的文件，
       # 用户数据（data\ / config.json）一个字节都不能动。
-      - name: 覆盖升级烟测（先装新包 → 伪造 4.0.1 残留 → 不卸载再装 → 断言）
+      - name: 覆盖升级烟测（模拟 4.0.1 残留 → 覆盖安装 → 核对数据 → 卸载）
         shell: pwsh
         run: |
           $setup = (Get-ChildItem artifacts/setup/*.exe | Select-Object -First 1).FullName
@@ -632,12 +591,12 @@ jobs:
             }
           }
 
-          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-          Write-Output '覆盖烟测：第 1 步，装一次新包'
-          Invoke-Setup '首次安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-install.log')
+          if (-not (Test-Path -LiteralPath (Join-Path $dir 'WhaleLauncher.exe') -PathType Leaf)) {
+            throw '找不到全新安装烟测留下的启动器，不能验证覆盖升级'
+          }
 
           # 新包不会再生成这些，手工造出来模拟 4.0.1 的老目录。
-          Write-Output '覆盖烟测：第 2 步，伪造 4.0.1 残留与用户数据'
+          Write-Output '覆盖烟测：第 1 步，伪造 4.0.1 残留与用户数据'
           foreach ($d in @("$dir\data", "$dir\data\plugins", "$dir\data\flutter_assets", "$dir\personas", "$dir\resources", "$dir\runtime\vb-cable")) {
             New-Item -ItemType Directory -Force -Path $d | Out-Null
           }
@@ -658,10 +617,10 @@ jobs:
           }
           $configHash = (Get-FileHash "$dir\config.json" -Algorithm SHA256).Hash
 
-          Write-Output '覆盖烟测：第 3 步，不卸载，直接再跑同一个安装包'
+          Write-Output '覆盖烟测：第 2 步，不卸载，直接再跑同一个安装包'
           Invoke-Setup '覆盖安装' (Join-Path $env:RUNNER_TEMP 'whale-upgrade-reinstall.log')
 
-          Write-Output '覆盖烟测：第 4 步，断言'
+          Write-Output '覆盖烟测：第 3 步，断言'
           . ./scripts/vb-cable-package.ps1
           Assert-VbCablePackage (Join-Path $dir 'VB-CABLE虚拟声卡')
           $problems = @()
@@ -694,14 +653,23 @@ jobs:
           }
           Write-Output '覆盖升级烟测通过'
 
-          Write-Output '覆盖烟测：第 5 步，静默卸载并清理'
+          Write-Output '覆盖烟测：第 4 步，静默卸载并清理'
           $unins = Join-Path $dir 'unins000.exe'
-          if (Test-Path $unins) {
-            $u = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru
-            if (-not $u.WaitForExit(180000)) { try { $u.Kill() } catch { } }
+          if (-not (Test-Path -LiteralPath $unins -PathType Leaf)) { throw '卸载器缺失' }
+          $uninsLog = Join-Path $env:RUNNER_TEMP 'whale-smoke-uninstall.log'
+          $u = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/LOG=$uninsLog") -PassThru
+          if (-not $u.WaitForExit(180000)) {
+            try { $u.Kill() } catch { }
+            if (Test-Path -LiteralPath $uninsLog) { Get-Content -LiteralPath $uninsLog -Tail 60 }
+            throw '静默卸载超时（180s）'
           }
-          Start-Sleep -Seconds 2
-          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          if ($u.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $uninsLog) { Get-Content -LiteralPath $uninsLog -Tail 60 }
+            throw "静默卸载失败：$($u.ExitCode)"
+          }
+          # 安装器可保留用户数据；这里只清理本 job 的测试目录。
+          Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          Write-Output '静默卸载烟测通过'
 
       - name: 产物摘要与校验值
         id: artifact

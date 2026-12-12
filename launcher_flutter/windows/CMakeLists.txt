@@ -59,9 +59,15 @@ include(flutter/generated_plugins.cmake)
 
 # Reuse the Windows SDK headers across the WebView plugin's C++ sources.
 if(MSVC AND TARGET flutter_inappwebview_windows_plugin AND COMMAND target_precompile_headers)
+  # Build the plugin in batches to avoid repeatedly parsing its WebView2 and
+  # Flutter headers. Keep the rest of the bundle on normal translation units.
+  set_target_properties(flutter_inappwebview_windows_plugin PROPERTIES
+    UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
   target_precompile_headers(flutter_inappwebview_windows_plugin PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:<windows.h$<ANGLE-R>>"
-    "$<$<COMPILE_LANGUAGE:CXX>:<WebView2.h$<ANGLE-R>>")
+    "$<$<COMPILE_LANGUAGE:CXX>:<WebView2.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<flutter/standard_method_codec.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<wil/com.h$<ANGLE-R>>")
 endif()
 
 

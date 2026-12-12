@@ -1,7 +1,9 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$Version,
-  [string]$Flutter = ''
+  [string]$Flutter = '',
+  [switch]$SkipClean,
+  [switch]$VerboseBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,13 +38,15 @@ try {
 
   Push-Location $project
   try {
-    & $Flutter clean
-    if ($LASTEXITCODE -ne 0) { throw 'flutter clean failed.' }
+    if (-not $SkipClean) {
+      & $Flutter clean
+      if ($LASTEXITCODE -ne 0) { throw 'flutter clean failed.' }
+    }
 
-    & $Flutter pub get
-    if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed.' }
-
-    & $Flutter build windows --release --no-tree-shake-icons
+    # flutter build 自带 pub get，避免冷机重复启动 Flutter 工具。
+    $arguments = @('build', 'windows', '--release', '--no-tree-shake-icons')
+    if ($VerboseBuild) { $arguments = @('--verbose') + $arguments }
+    & $Flutter @arguments
     if ($LASTEXITCODE -ne 0) { throw 'flutter build windows failed.' }
   } finally {
     Pop-Location

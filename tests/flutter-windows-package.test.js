@@ -87,7 +87,12 @@ test('installer CI builds and signs the Flutter executable before Inno', () => {
   const signLauncher = workflow.indexOf('签启动器（SignPath）');
   const compile = workflow.indexOf('- name: 编译安装包');
   assert.ok(flutterBuild > 0 && flutterBuild < signLauncher && signLauncher < compile);
-  assert.match(workflow, /subosito\/flutter-action@v2/);
+  assert.match(workflow, /setup-windows-ci\.ps1 -Version \$env:FLUTTER_VERSION/);
+  const sdk = read('launcher_flutter/scripts/setup-windows-ci.ps1');
+  assert.match(sdk, /https:\/\/storage\.googleapis\.com\/flutter_infra_release\/releases/);
+  assert.match(sdk, /\$base\/releases_windows\.json/);
+  assert.ok(sdk.indexOf('Get-FileHash') >= 0 && sdk.indexOf('Get-FileHash') < sdk.indexOf('& $sevenZip x'));
+  assert.match(workflow, /!inputs\.cold_launcher && steps\.launcher\.outputs\.cache-hit/);
   assert.match(workflow, /build-windows\.ps1 -Version \$env:version/);
   assert.match(workflow, /Copy-Item \.\\WhaleLauncher\.exe \(Join-Path \$release 'WhaleLauncher\.exe'\)/);
   for (const required of [
@@ -103,7 +108,7 @@ test('installer CI builds and signs the Flutter executable before Inno', () => {
 
 test('Windows build script injects the release version and validates the bundle', () => {
   assert.match(buildScript, /version: \$Version/);
-  assert.match(buildScript, /build windows --release --no-tree-shake-icons/);
+  assert.match(buildScript, /@\('build', 'windows', '--release', '--no-tree-shake-icons'\)/);
   assert.match(buildScript, /WhaleLauncher\.exe ProductVersion/);
   assert.doesNotMatch(buildScript, /voice_host/);
   assert.match(buildScript, /finally/);
