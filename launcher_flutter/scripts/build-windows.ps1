@@ -54,8 +54,7 @@ try {
     'flutter_windows.dll',
     'launcher_runtime\icudtl.dat',
     'launcher_runtime\app.so',
-    'launcher_runtime\flutter_assets\AssetManifest.bin',
-    'launcher_runtime\voice_host\voice_host.exe'
+    'launcher_runtime\flutter_assets\AssetManifest.bin'
   )
   $missing = $required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $release $_)) }
   if ($missing) {

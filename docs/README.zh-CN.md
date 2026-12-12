@@ -18,7 +18,7 @@ AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
 [`CHANGELOG-LINUX.md`](CHANGELOG-LINUX.md)。
 
 > **想直接使用？** 到 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-*-setup.exe`。
-> 安装包已带 Node.js、Python 3.12 和 .NET 10 桌面运行时，装完不用再补依赖。
+> 安装包已带 Node.js、Python 3.12 和 Flutter 运行库，装完不用再补依赖。
 
 ---
 
@@ -57,7 +57,7 @@ AT-SPI/SQLCipher 微信桥；Linux 版本与发布记录见
 4. 打开「微信桥接」，选择账号，点右上角「启动」。
 5. 等「状态」页显示内核和桥接都在运行即可。
 
-安装包自带 Node.js 运行时、Python 3.12、`wechatauto` 和 .NET 10 桌面运行时。启动器优先使用包内运行时，找不到才回退系统 `PATH`；不需要执行 `npm install`。
+安装包自带 Node.js 运行时、Python 3.12、`wechatauto` 和 Flutter 运行库。语音发送改用包内 Python/WinRT，不再依赖 .NET 桌面运行时；不需要执行 `npm install`。
 
 ## 主要功能
 

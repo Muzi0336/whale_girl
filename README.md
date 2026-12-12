@@ -18,7 +18,7 @@ AT-SPI/SQLCipher bridge. Linux versions and releases are tracked separately in
 [`docs/CHANGELOG-LINUX.md`](docs/CHANGELOG-LINUX.md).
 
 > **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
-> The installer includes Node.js, Python 3.12 and the .NET 10 desktop runtime, so no extra downloads are needed.
+> The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
 ---
 
@@ -55,7 +55,7 @@ Development continues at [whalegirl12/whale_girl](https://github.com/whalegirl12
 4. Open **WeChat bridge**, select the account, then press **Start**.
 5. Wait until the Status page shows both the kernel and the bridge as running.
 
-The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the .NET 10 desktop runtime. The launcher prefers bundled runtimes and falls back to `PATH` only when needed. No `npm install` is required.
+The installer bundles the Node.js runtime, Python 3.12, `wechatauto`, and the Flutter launcher runtime. Voice sending uses the bundled Python/WinRT path, so the .NET desktop runtime is no longer required. No `npm install` is required.
 
 The optional mobile console is installed under `手机远程控制`. Follow its [setup guide](tools/remote-console/README.md) to connect over Tailscale.
 

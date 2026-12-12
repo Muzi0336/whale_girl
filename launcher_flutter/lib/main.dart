@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/launcher_controller.dart';
 import 'app/launcher_theme.dart';
+import 'app/window_geometry.dart';
 import 'data/config/launcher_ui_config.dart';
 import 'data/theme/launcher_theme_package.dart';
 import 'platform/launcher_platform.dart';
@@ -17,9 +19,11 @@ Future<void> main() async {
   if (!runningInTest &&
       (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
     await windowManager.ensureInitialized();
-    const options = WindowOptions(
-      size: Size(LauncherTokens.windowWidth, LauncherTokens.windowHeight),
-      minimumSize: Size(
+    final display = await screenRetriever.getPrimaryDisplay();
+    final visible = display.visibleSize ?? display.size;
+    final options = WindowOptions(
+      size: launcherWindowSize(visible),
+      minimumSize: const Size(
         LauncherTokens.minWindowWidth,
         LauncherTokens.minWindowHeight,
       ),

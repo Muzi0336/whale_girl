@@ -2,7 +2,8 @@
 
 Windows 安装包入口已切换到 Flutter；WPF 源码保留为回退参考，Linux GTK 继续使用
 原有实现。Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，
-Flutter 资源和语音适配器放在 `launcher_runtime/`，用户数据仍只在 `data/`。
+Flutter 资源放在 `launcher_runtime/`，用户数据仍只在 `data/`。语音设置与发送使用
+包内 Python/WinRT，不再需要 .NET 桌面运行时。
 
 ## 已搭好的框架
 

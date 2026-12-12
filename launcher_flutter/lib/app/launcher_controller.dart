@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'launcher_version.dart';
 import '../data/api/launcher_api.dart';
 import '../data/config/launcher_ui_config.dart';
 import '../data/plugins/plugin_market_service.dart';
@@ -34,6 +35,7 @@ class LauncherAppController extends ChangeNotifier {
     LauncherApi? api,
     PluginMarketService? pluginMarket,
     LauncherUiConfig? initialConfig,
+    String initialVersion = '',
   })  : api = api ??
             LauncherApi(
               localRead: (path) => platform.localConfiguration(path),
@@ -42,7 +44,8 @@ class LauncherAppController extends ChangeNotifier {
             ),
         pluginMarket = pluginMarket ??
             PluginMarketService(rootDirectory: platform.rootDirectory),
-        _config = initialConfig ?? const LauncherUiConfig();
+        _config = initialConfig ?? const LauncherUiConfig(),
+        version = initialVersion;
 
   final LauncherPlatform platform;
   final LauncherApi api;
@@ -59,7 +62,7 @@ class LauncherAppController extends ChangeNotifier {
   bool starting = false;
   bool logPaused = false;
   String statusText = '启动器就绪';
-  String version = '4.3.1';
+  String version;
   List<String> logs = <String>[];
   LauncherProcessInfo? _kernel;
   LauncherProcessInfo? _bridge;
@@ -74,6 +77,7 @@ class LauncherAppController extends ChangeNotifier {
   bool get isBusy => starting || shuttingDown;
 
   Future<void> initialize() async {
+    version = await readLauncherVersion(platform.rootDirectory);
     try {
       await platform.hostControl.restore();
     } catch (error) {

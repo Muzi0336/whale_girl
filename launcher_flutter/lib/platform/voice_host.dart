@@ -9,21 +9,13 @@ class VoiceHost {
   Future<Map<String, dynamic>> call(String action,
       [Map<String, dynamic> body = const {}]) async {
     if (!supported) throw UnsupportedError('当前平台尚无与原版等价的语音录制发送适配');
-    final executableDirectory = p.dirname(Platform.resolvedExecutable);
-    final candidates = [
-      p.join(executableDirectory, 'launcher_runtime', 'voice_host',
-          'voice_host.exe'),
-      p.join(root, 'launcher_flutter', 'build', 'windows', 'x64', 'runner',
-          'Release', 'launcher_runtime', 'voice_host', 'voice_host.exe'),
-    ];
-    final executable = candidates.firstWhere((path) => File(path).existsSync(),
-        orElse: () => '');
-    if (executable.isEmpty) {
-      throw StateError(
-          '缺少语音适配器，请构建 launcher_flutter/platform/windows/voice_host');
+    final executable = p.join(root, 'runtime', 'python', 'python.exe');
+    final script = p.join(root, 'bridge', 'voice_host.py');
+    if (!File(executable).existsSync() || !File(script).existsSync()) {
+      throw StateError('缺少语音适配器所需的包内 Python 或 bridge/voice_host.py');
     }
-    final process =
-        await Process.start(executable, [root], workingDirectory: root);
+    final process = await Process.start(executable, ['-u', script, root],
+        workingDirectory: root, runInShell: false);
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
     process.stdin.write(jsonEncode({'action': action, ...body}));

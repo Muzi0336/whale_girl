@@ -291,7 +291,11 @@ class _TopBar extends StatelessWidget {
                             color: colors.surface3,
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: Small('v${controller.version}'),
+                          child: Small(
+                            controller.version.isEmpty
+                                ? '版本未知'
+                                : 'v${controller.version}',
+                          ),
                         ),
                       ],
                       const SizedBox(width: 16),

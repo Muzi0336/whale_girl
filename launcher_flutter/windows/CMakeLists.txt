@@ -106,20 +106,3 @@ install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_RUNTIME_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
-
-# Reuse the original speech provider/DPAPI implementation in a Windows adapter.
-find_program(VOICE_DOTNET_EXECUTABLE dotnet)
-if(NOT VOICE_DOTNET_EXECUTABLE)
-  message(FATAL_ERROR "The Windows voice adapter requires the .NET 10 SDK")
-endif()
-set(VOICE_HOST_PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/../platform/windows/voice_host/voice_host.csproj")
-set(VOICE_HOST_OUTPUT "${CMAKE_BINARY_DIR}/voice_host")
-add_custom_target(voice_host_adapter
-  COMMAND "${VOICE_DOTNET_EXECUTABLE}" publish "${VOICE_HOST_PROJECT}"
-    --configuration Release --output "${VOICE_HOST_OUTPUT}" --nologo
-  VERBATIM
-)
-add_dependencies(${BINARY_NAME} voice_host_adapter)
-install(DIRECTORY "${VOICE_HOST_OUTPUT}/"
-  DESTINATION "${INSTALL_BUNDLE_RUNTIME_DIR}/voice_host" COMPONENT Runtime
-  PATTERN "*.pdb" EXCLUDE)

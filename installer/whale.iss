@@ -5,9 +5,9 @@
 ;   2. Flutter 启动器（WhaleLauncher.exe）默认以当前用户权限运行；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
-;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）、
-;      runtime\dotnet\windowsdesktop-runtime-10-win-x64.exe（缺 .NET 10 时由 [Code] 提权装）。
-;      Flutter DLL 放在 EXE 同级，资源和语音适配器放在 launcher_runtime\；
+;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）。
+;      语音适配器由包内 Python + WinRT 实现，不再安装 .NET 桌面运行时。
+;      Flutter DLL 放在 EXE 同级，Flutter 资源放在 launcher_runtime\；
 ;      用户配置、主题和插件仍只在 data\。
 ;
 ; 本文件由 GitHub Actions（.github/workflows/installer.yml）编译，本机不再出安装包。
@@ -74,6 +74,8 @@ Type: files; Name: "{app}\data\icudtl.dat"
 Type: files; Name: "{app}\data\app.so"
 ; 启动器运行时由安装包完整提供，覆盖升级时清掉旧的 Flutter 资源和语音适配器。
 Type: filesandordirs; Name: "{app}\launcher_runtime"
+; 旧版为 WPF/语音适配器安装过 .NET 10；Flutter 依赖已移除，升级时一并清掉。
+Type: filesandordirs; Name: "{app}\runtime\dotnet"
 ; 4.0.1 及更早：资源和人格放在 personas\ 与 resources\，4.0 起搬到 assets\。
 ; 整目录删 —— 这两个目录完全由安装包提供，聊天记忆与配置不在其中。
 Type: filesandordirs; Name: "{app}\personas"
@@ -126,11 +128,11 @@ Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远
 Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
 Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: phoneconsole
 Source: "..\scripts\install-tailscale.ps1"; Flags: dontcopy
-; runtime：内置 node.exe + CPython + .NET 运行时安装包；wheelhouse 是构建缓存，不进包
+; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
 Source: "..\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs; \
-    Excludes: "wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*"
+    Excludes: "wheelhouse\*,.temp\*,.uv-cache\*,.built,__pycache__\*,vb-cable\*,dotnet\*"
 ; 虚拟声卡安装包放在安装目录根部：用户反馈在 runtime 深处根本找不到。
 ; 官方 Pack45 内文件必须同目录，所以整文件夹搬，不拆散。
 Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
@@ -158,113 +160,11 @@ Type: filesandordirs; Name: "{app}\assets"
 Type: filesandordirs; Name: "{app}\launcher_runtime"
 ; 安装目录内的 data 属于用户数据：卸载时保留，只清运行时垃圾
 Type: filesandordirs; Name: "{app}\data\media-cache"
-; .NET 运行时安装包（约 60MB）在安装目录里留着，用户重装/修复时还能手动再跑；
-; 只有卸载时才清掉它。
-Type: files; Name: "{app}\runtime\dotnet\*.exe"
 ; 用户备份默认保留，重装时仍可恢复。
 
 [Code]
-{ ── .NET 10 桌面运行时：随包安装 ──────────────────────────────────
-  语音适配器仍复用 WPF 版语音实现，是框架依赖的 .NET 10 程序。用户机器没有这个
-  运行时，语音功能会直接失败，所以安装时必须一起装上。
-
-  设计：应用本身仍然 PrivilegesRequired=lowest（零 UAC 安装）；
-  只有「检测到缺运行时」时，才用 ShellExec runas 单独提权跑随包的
-  安装包 —— 已装运行时的用户完全无感，缺的机器只多弹一次 UAC。
-}
-
-const
-  DotnetMajor = '10';
-  DotnetInstallerName = 'windowsdesktop-runtime-10-win-x64.exe';
-
 var
   TailscaleNeedsRestart: Boolean;
-
-{ 目录名必须是纯版本号（10.0.14）。10.0.14.bak 这类改名残留不算。 }
-function IsRuntimeVersionName(const Name: String): Boolean;
-var
-  I, Dots: Integer;
-begin
-  Result := False;
-  if Length(Name) <= Length(DotnetMajor) + 1 then Exit;
-  if Copy(Name, 1, Length(DotnetMajor) + 1) <> DotnetMajor + '.' then Exit;
-  Dots := 0;
-  for I := Length(DotnetMajor) + 2 to Length(Name) do
-  begin
-    if Name[I] = '.' then
-      Inc(Dots)
-    else if (Name[I] < '0') or (Name[I] > '9') then
-      Exit;
-  end;
-  { 10.0.14：major 之后还剩 "0.14"，恰好一个点 }
-  Result := (Dots = 1);
-end;
-
-function HasRuntimeUnder(const Root: String): Boolean;
-var
-  FindRec: TFindRec;
-begin
-  Result := False;
-  if not FindFirst(Root + '\' + DotnetMajor + '.*', FindRec) then Exit;
-  try
-    repeat
-      if IsRuntimeVersionName(FindRec.Name) then
-      begin
-        Result := True;
-        Exit;
-      end;
-    until not FindNext(FindRec);
-  finally
-    FindClose(FindRec);
-  end;
-end;
-
-function IsDesktopRuntimeInstalled(): Boolean;
-begin
-  { 只认 x64 位置：启动器是 x64 程序，Program Files (x86) 下那份 32 位运行时
-    用不上，算进去会导致“检测通过但启动器还是打不开”。 }
-  Result := HasRuntimeUnder(ExpandConstant('{commonpf}\dotnet\shared\Microsoft.WindowsDesktop.App'));
-end;
-
-function InstallDotnetRuntime(): Boolean;
-var
-  Installer, Params: String;
-  ExitCode: Integer;
-begin
-  Result := False;
-  Installer := ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName);
-
-  if not FileExists(Installer) then
-  begin
-    { 用 SuppressibleMsgBox 而不是 MsgBox：MsgBox 不认 /SUPPRESSMSGBOXES，
-      静默安装（/VERYSILENT）会卡在这个对话框上永远不返回。 }
-    SuppressibleMsgBox('安装包里没有找到 .NET 10 运行时安装包，启动器可能打不开。' + #13#10#13#10 +
-           '请手动下载安装：' + #13#10 +
-           'https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe',
-           mbError, MB_OK, IDOK);
-    Exit;
-  end;
-
-  Params := '/install /quiet /norestart';
-
-  { runas = 单独提权；UAC 被取消时返回 False }
-  Log('ShellExec runas: ' + Installer);
-  if not ShellExec('runas', Installer, Params, '', SW_SHOW, ewWaitUntilTerminated, ExitCode) then
-  begin
-    Log('ShellExec 失败（提权被拒或无法启动）');
-    SuppressibleMsgBox('没能启动 .NET 运行时安装（可能取消了 UAC）。' + #13#10#13#10 +
-           '可以手动运行：' + Installer, mbError, MB_OK, IDOK);
-    Exit;
-  end;
-
-  Log('ShellExec 完成，ExitCode=' + IntToStr(ExitCode));
-
-  { 0 = 成功；3010 = 成功但需要重启 }
-  Result := (ExitCode = 0) or (ExitCode = 3010);
-  if not Result then
-    SuppressibleMsgBox('运行时安装返回 ' + IntToStr(ExitCode) + '，可能没装成功。' + #13#10 +
-           '启动器如果打不开，请手动运行：' + Installer, mbInformation, MB_OK, IDOK);
-end;
 
 { ── 升级 / 卸载前关掉正在运行的鲸鲸 ──────────────────────────────
   Setup 段的 CloseApplications=yes 走的是 Restart Manager。旧版启动器默认提权，
@@ -412,7 +312,6 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
-  { 文件复制完之后再装：这时应用目录下的 runtime\dotnet 才真的存在 }
   if CurStep = ssPostInstall then
   begin
     { 空目录残留：Inno 会按源树把 runtime\wheelhouse 建出来（里面的文件已经被
@@ -425,39 +324,14 @@ begin
       不然升级完目录里会留一个空的 runtime\vb-cable，用户看着像个坏掉的旧版本。 }
     DelTree(ExpandConstant('{app}\runtime\vb-cable'), True, True, True);
 
+    { runtime 条目带 createallsubdirs，会把已排除的旧 dotnet\ 再建出来；
+      新版不再需要它，装完明确删掉。 }
+    DelTree(ExpandConstant('{app}\runtime\dotnet'), True, True, True);
+
     { 安装标记：启动器只读它来区分“安装目录”和源码 checkout，不据此判断版本。 }
     if not SaveStringToFile(ExpandConstant('{app}\.whale-installed.json'),
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');
-
-    if IsDesktopRuntimeInstalled() then
-      Log('.NET 10 桌面运行时已存在，跳过')
-    else
-    begin
-      Log('.NET 10 桌面运行时缺失，开始安装');
-      InstallDotnetRuntime();
-      { 安装程序自己会根据注册表判断“已装”，可能直接返回 0 而什么都没做。
-        所以装完必须再查一次目录——不一致时明确告诉用户，别静默放过去。 }
-      if not IsDesktopRuntimeInstalled() then
-      begin
-        Log('安装后复检：仍然检测不到 .NET 10 桌面运行时');
-        SuppressibleMsgBox('已经尝试安装 .NET 10 运行时，但系统里仍然检测不到。' + #13#10#13#10 +
-               '启动器可能打不开。请手动运行安装包：' + #13#10 +
-               ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName),
-               mbError, MB_OK, IDOK);
-      end;
-    end;
-
-    { 确认运行时可用后，随包的 57MB 安装包就没用了：删掉，用户的程序目录里不该留着它。
-      没装上就保留，用户还能照提示手动跑一次。 }
-    if IsDesktopRuntimeInstalled() then
-    begin
-      if DeleteFile(ExpandConstant('{app}\runtime\dotnet\' + DotnetInstallerName)) then
-        Log('已删除随包的 .NET 运行时安装包')
-      else
-        Log('删除 .NET 运行时安装包失败，已忽略');
-      RemoveDir(ExpandConstant('{app}\runtime\dotnet'));
-    end;
 
     if WizardIsTaskSelected('phoneconsole\tailscale') then
       InstallTailscale();

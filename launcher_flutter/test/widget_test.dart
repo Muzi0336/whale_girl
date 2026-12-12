@@ -7,9 +7,7 @@ import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
 
 void main() {
-  test('window dimensions match the WPF launcher contract', () {
-    expect(LauncherTokens.windowWidth, 1920);
-    expect(LauncherTokens.windowHeight, 1080);
+  test('window constraints match the launcher contract', () {
     expect(LauncherTokens.minWindowWidth, 880);
     expect(LauncherTokens.minWindowHeight, 508);
     expect(LauncherTokens.topBarHeight, 58);

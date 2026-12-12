@@ -15,6 +15,11 @@ const voice = read('launcher_flutter/lib/platform/voice_host.dart');
 const iss = read('installer/whale.iss');
 const workflow = read('.github/workflows/installer.yml');
 const buildScript = read('launcher_flutter/scripts/build-windows.ps1');
+const voiceHostPython = read('bridge/voice_host.py');
+const voiceWorkerPython = read('bridge/voice_worker.py');
+const voiceReplyPython = read('bridge/voice_reply.py');
+const coverAudioPython = read('bridge/cover_audio.py');
+const releaseScript = read('scripts/build-release.ps1');
 
 function section(text, name) {
   const start = text.indexOf(`[${name}]`);
@@ -32,15 +37,24 @@ test('Flutter Windows entry keeps the WhaleLauncher.exe name', () => {
   assert.match(runnerRc, /VALUE "CompanyName", "com\.whalegirl"/);
 });
 
-test('Flutter resources and voice adapter use launcher_runtime, not user data', () => {
+test('Flutter resources use launcher_runtime and voice uses bundled Python', () => {
   assert.match(cmake, /set\(INSTALL_BUNDLE_RUNTIME_DIR "\$\{CMAKE_INSTALL_PREFIX\}\/launcher_runtime"\)/);
   assert.match(cmake, /FLUTTER_ICU_DATA_FILE.*INSTALL_BUNDLE_RUNTIME_DIR/);
   assert.match(cmake, /FLUTTER_ASSET_DIR_NAME[\s\S]*INSTALL_BUNDLE_RUNTIME_DIR/);
   assert.match(cmake, /AOT_LIBRARY.*INSTALL_BUNDLE_RUNTIME_DIR/);
-  assert.match(cmake, /INSTALL_BUNDLE_RUNTIME_DIR\}\/voice_host/);
+  assert.doesNotMatch(cmake, /VOICE_DOTNET_EXECUTABLE|voice_host\.csproj|voice_host_adapter/);
   assert.match(mainCpp, /DartProject project\(L"launcher_runtime"\)/);
-  assert.match(voice, /'launcher_runtime', 'voice_host'/);
+  assert.match(voice, /'runtime', 'python', 'python\.exe'/);
+  assert.match(voice, /'bridge', 'voice_host\.py'/);
   assert.doesNotMatch(cmake, /INSTALL_BUNDLE_DATA_DIR/);
+  assert.match(voiceHostPython, /def run\(root: str, request: dict\)/);
+  assert.match(voiceWorkerPython, /def run\(root: str, path_text: str\)/);
+  assert.doesNotMatch(voiceReplyPython, /WhaleLauncher\.exe/);
+  assert.doesNotMatch(coverAudioPython, /WhaleLauncher\.exe/);
+  assert.match(voiceReplyPython, /voice_worker\.py/);
+  assert.match(coverAudioPython, /voice_worker\.py/);
+  assert.equal(fs.existsSync(path.join(root, 'launcher_flutter/platform/windows/voice_host/Program.cs')), false);
+  assert.equal(fs.existsSync(path.join(root, 'launcher_flutter/platform/windows/voice_host/voice_host.csproj')), false);
 });
 
 test('installer packages the Flutter entry, DLLs and isolated runtime', () => {
@@ -49,9 +63,11 @@ test('installer packages the Flutter entry, DLLs and isolated runtime', () => {
   assert.match(files, /Release\\\*\.dll"; DestDir: "\{app\}"/);
   assert.match(files, /Release\\launcher_runtime\\\*"; DestDir: "\{app\}\\launcher_runtime"/);
   assert.doesNotMatch(files, /launcher\\publish\\WhaleLauncher\.exe/);
+  assert.match(files, /dotnet\\\*/);
 
   const del = section(iss, 'InstallDelete');
   assert.match(del, /Name: "\{app\}\\launcher_runtime"/);
+  assert.match(del, /Name: "\{app\}\\runtime\\dotnet"/);
   for (const stale of ['data\\flutter_assets', 'data\\icudtl.dat', 'data\\app.so']) {
     assert.ok(del.includes(stale), `old Flutter runtime is not cleaned: ${stale}`);
   }
@@ -78,8 +94,7 @@ test('installer CI builds and signs the Flutter executable before Inno', () => {
     'flutter_windows.dll',
     'launcher_runtime\\icudtl.dat',
     'launcher_runtime\\app.so',
-    'launcher_runtime\\flutter_assets\\AssetManifest.bin',
-    'launcher_runtime\\voice_host\\voice_host.exe'
+    'launcher_runtime\\flutter_assets\\AssetManifest.bin'
   ]) {
     assert.ok(workflow.includes(required), `CI does not verify ${required}`);
   }
@@ -90,9 +105,15 @@ test('Windows build script injects the release version and validates the bundle'
   assert.match(buildScript, /version: \$Version/);
   assert.match(buildScript, /build windows --release --no-tree-shake-icons/);
   assert.match(buildScript, /WhaleLauncher\.exe ProductVersion/);
-  assert.match(buildScript, /launcher_runtime\\voice_host\\voice_host\.exe/);
+  assert.doesNotMatch(buildScript, /voice_host/);
   assert.match(buildScript, /finally/);
   assert.match(buildScript, /WriteAllText\(\$pubspec, \$original/);
+});
+
+test('local release packaging stages Flutter instead of the WPF fallback', () => {
+  assert.match(releaseScript, /launcher_flutter\\build\\windows\\x64\\runner\\Release/);
+  assert.match(releaseScript, /launcher_runtime/);
+  assert.doesNotMatch(releaseScript, /launcher\\publish\\WhaleLauncher\.exe/);
 });
 
 test('Linux GTK packaging stays on its existing data bundle', () => {

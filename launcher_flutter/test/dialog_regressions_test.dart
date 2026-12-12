@@ -208,6 +208,7 @@ void main() {
     }));
     final controller = LauncherAppController(
         platform: LauncherPlatform(directory.path),
+        initialVersion: '4.4.0',
         api: api,
         pluginMarket: market);
     addTearDown(() async {

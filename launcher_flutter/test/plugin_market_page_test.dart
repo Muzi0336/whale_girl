@@ -73,6 +73,7 @@ void main() {
     market = PageMarket(root.path);
     controller = LauncherAppController(
         platform: LauncherPlatform(root.path),
+        initialVersion: '4.4.0',
         pluginMarket: market,
         api: LauncherApi(
             client: MockClient((request) async => http.Response(
