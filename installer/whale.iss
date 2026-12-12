@@ -97,7 +97,7 @@ Source: "..\scripts\migrate\upgrade-maintenance.js"; DestDir: "{app}\scripts\mig
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\config\config.example.json"; DestDir: "{app}\config"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\docs\NOTICE.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
@@ -141,6 +141,7 @@ Type: filesandordirs; Name: "{app}\bridge"
 Type: filesandordirs; Name: "{app}\examples"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\assets"
+Type: filesandordirs; Name: "{app}\docs"
 ; 安装目录内的 data 属于用户数据：卸载时保留，只清运行时垃圾
 Type: filesandordirs; Name: "{app}\data\media-cache"
 ; .NET 运行时安装包（约 60MB）在安装目录里留着，用户重装/修复时还能手动再跑；

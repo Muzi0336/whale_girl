@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../platform/launcher_docs.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
@@ -30,10 +31,12 @@ class _PluginsPageState extends State<PluginsPage> {
   String? _busyId;
   bool _loading = true;
   bool _disclaimerAccepted = false;
+  bool _disclaimerPromptOpen = false;
   String _status = '正在读取市场目录…';
 
   LauncherAppController get c => widget.controller;
   PluginMarketService get market => c.pluginMarket;
+  LauncherDocs get docs => LauncherDocs(c.platform.rootDirectory);
 
   @override
   void initState() {
@@ -87,6 +90,11 @@ class _PluginsPageState extends State<PluginsPage> {
         _status = '市场 ${_catalog.length} 个条目 · 已安装 ${_installed.length} 个';
       }
     });
+    if (!accepted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _showDisclaimerGateIfNeeded();
+      });
+    }
   }
 
   String get _disclaimerPath =>
@@ -94,28 +102,43 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Future<bool> _loadDisclaimerAcknowledgement() async {
     try {
+      final content = await docs.read(LauncherDocs.disclaimer);
       final file = File(_disclaimerPath);
       if (!await file.exists()) return false;
       final value = jsonDecode(await file.readAsString());
-      return value is Map<String, dynamic> && value['accepted'] == true;
+      return value is Map<String, dynamic> &&
+          value['accepted'] == true &&
+          value['documentHash'] == content.sha256Hex;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> _acceptDisclaimer() async {
+  Future<bool> _acceptDisclaimer(String documentHash) async {
     final file = File(_disclaimerPath);
     await file.parent.create(recursive: true);
-    await file.writeAsString(
+    final temporary =
+        File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    await temporary.writeAsString(
       jsonEncode(<String, dynamic>{
         'accepted': true,
+        'documentHash': documentHash,
         'acceptedAt': DateTime.now().toUtc().toIso8601String(),
-        'version': 1,
+        'version': 2,
       }),
       flush: true,
     );
-    if (!mounted) return;
+    if (await file.exists()) await file.delete();
+    await temporary.rename(file.path);
+    final value = jsonDecode(await file.readAsString());
+    if (value is! Map<String, dynamic> ||
+        value['accepted'] != true ||
+        value['documentHash'] != documentHash) {
+      return false;
+    }
+    if (!mounted) return false;
     setState(() => _disclaimerAccepted = true);
+    return true;
   }
 
   List<PluginCatalogEntry> get _visibleCatalog {
@@ -174,7 +197,7 @@ class _PluginsPageState extends State<PluginsPage> {
       item.manifest.isTheme ? c.activeThemePluginId == item.id : item.enabled;
 
   Future<void> _showDocs() async {
-    await showDialog<void>(
+    final selected = await showDialog<LauncherDoc>(
       context: context,
       builder: (dialogContext) {
         final colors = LauncherTheme.of(dialogContext).colors;
@@ -195,17 +218,17 @@ class _PluginsPageState extends State<PluginsPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 const H2('插件文档（必看）'),
+                const SizedBox(height: 8),
+                const Small('文档从安装目录 docs 读取。'),
                 const SizedBox(height: 12),
-                const Small(
-                  '插件以当前用户权限运行，检测通过不代表代码无害。安装前会校验包大小、'
-                  'SHA-256、清单、ZIP 白名单、路径穿越和符号链接；启用 3 级聊天插件会'
-                  '明确确认聊天数据访问，启用 4 级 Node 插件会明确确认完整系统权限。',
-                ),
-                const SizedBox(height: 10),
-                const Small(
-                  '主题与插件只能在插件市场管理，不会在主工作台、状态栏或托盘新增入口。'
-                  '停用插件会删除 grant.json；保存设置不会静默补授权。',
-                ),
+                for (final doc in LauncherDocs.all) ...<Widget>[
+                  LauncherButton(
+                    doc.title,
+                    icon: Icons.description_outlined,
+                    onPressed: () => Navigator.pop(dialogContext, doc),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 const SizedBox(height: 18),
                 Align(
                   alignment: Alignment.centerRight,
@@ -221,6 +244,78 @@ class _PluginsPageState extends State<PluginsPage> {
         );
       },
     );
+    if (selected != null && mounted) await _openDoc(selected);
+  }
+
+  Future<void> _openDoc(LauncherDoc doc) async {
+    try {
+      final content = await docs.read(doc);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          final colors = LauncherTheme.of(dialogContext).colors;
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.all(28),
+            child: Container(
+              width: 760,
+              height: 620,
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: colors.popupBg,
+                border: Border.all(color: colors.cardBorder),
+                borderRadius: BorderRadius.circular(
+                  LauncherTokens.radiusDialog,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(child: H2(content.doc.title)),
+                      LauncherButton(
+                        '关闭',
+                        kind: LauncherButtonKind.top,
+                        onPressed: () => Navigator.pop(dialogContext),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Small(content.doc.fileName),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: Scrollbar(
+                      child: SingleChildScrollView(
+                        child: SelectableText(
+                          content.text,
+                          style: TextStyle(
+                            color: colors.text2,
+                            fontSize: LauncherTokens.body,
+                            height: 1.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showAppDialog(
+        context,
+        title: '文档无法打开',
+        body: '$error',
+        confirm: '知道了',
+        cancel: '关闭',
+        danger: true,
+      );
+    }
   }
 
   Future<void> _pickLocalPackage() async {
@@ -275,18 +370,44 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Future<void> _showDisclaimerGate() async {
-    final accepted = await showAppDialog(
-      context,
-      title: '插件免责声明',
-      body: '插件由第三方作者提供，拥有其清单声明的能力。'
-          '4 级插件以当前用户权限运行，不是沙箱；声明的 calls 只约束宿主 SDK，'
-          '不限制代码本身。请只安装你信任的插件。\n\n'
-          '继续使用表示你已阅读并理解上述风险。',
-      confirm: '我已了解',
-      cancel: '取消',
-      danger: true,
-    );
-    if (accepted) await _acceptDisclaimer();
+    if (_disclaimerPromptOpen) return;
+    _disclaimerPromptOpen = true;
+    try {
+      LauncherDocContent content;
+      try {
+        content = await docs.read(LauncherDocs.disclaimer);
+      } catch (error) {
+        if (!mounted) return;
+        await showAppDialog(
+          context,
+          title: '免责声明无法读取',
+          body: '请修复安装目录中的 docs/${LauncherDocs.disclaimer.fileName}。\n\n$error',
+          confirm: '知道了',
+          cancel: '关闭',
+          danger: true,
+        );
+        return;
+      }
+      if (!mounted) return;
+      final accepted = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => _DisclaimerGateDialog(
+          content: content,
+          accept: () => _acceptDisclaimer(content.sha256Hex),
+        ),
+      );
+      if (accepted == true && mounted) {
+        setState(() => _status = '免责声明已确认。');
+      }
+    } finally {
+      _disclaimerPromptOpen = false;
+    }
+  }
+
+  Future<void> _showDisclaimerGateIfNeeded() async {
+    if (!mounted || _disclaimerAccepted || _disclaimerPromptOpen) return;
+    await _showDisclaimerGate();
   }
 
   Future<void> _installCatalogEntry(PluginCatalogEntry entry) async {
@@ -1146,6 +1267,219 @@ class _PluginsPageState extends State<PluginsPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DisclaimerGateDialog extends StatefulWidget {
+  const _DisclaimerGateDialog({
+    required this.content,
+    required this.accept,
+  });
+
+  final LauncherDocContent content;
+  final Future<bool> Function() accept;
+
+  @override
+  State<_DisclaimerGateDialog> createState() => _DisclaimerGateDialogState();
+}
+
+class _DisclaimerGateDialogState extends State<_DisclaimerGateDialog> {
+  final ScrollController _scroll = ScrollController();
+  bool _showDocument = false;
+  bool _atBottom = false;
+  bool _saving = false;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateScrollState);
+  }
+
+  @override
+  void dispose() {
+    _scroll
+      ..removeListener(_updateScrollState)
+      ..dispose();
+    super.dispose();
+  }
+
+  void _updateScrollState() {
+    if (!_scroll.hasClients || _atBottom) return;
+    final position = _scroll.position;
+    final next = position.maxScrollExtent <= 0 ||
+        position.pixels >= position.maxScrollExtent - 2;
+    if (next && mounted) setState(() => _atBottom = true);
+  }
+
+  void _openDocument() {
+    setState(() {
+      _showDocument = true;
+      _error = '';
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _updateScrollState();
+    });
+  }
+
+  Future<void> _confirm() async {
+    if (!_atBottom || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = '';
+    });
+    var accepted = false;
+    try {
+      accepted = await widget.accept();
+    } catch (error) {
+      if (mounted) setState(() => _error = '保存失败：$error');
+    }
+    if (!mounted) return;
+    if (accepted) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      _saving = false;
+      if (_error.isEmpty) _error = '确认文件未按预期保存，请重试。';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = LauncherTheme.of(context).colors;
+    return PopScope(
+      canPop: false,
+      child: Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(28),
+        child: Container(
+          width: 700,
+          height: 640,
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: colors.popupBg,
+            border: Border.all(color: colors.cardBorder),
+            borderRadius: BorderRadius.circular(LauncherTokens.radiusDialog),
+          ),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 160),
+            child: _showDocument ? _reader(context, colors) : _welcome(colors),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _welcome(LauncherColors colors) {
+    return Column(
+      key: const ValueKey('welcome'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: <Widget>[
+        const H1('使用第三方插件前请阅读免责声明'),
+        const SizedBox(height: 14),
+        const Small(
+          '第三方插件拥有其清单声明的能力。4 级插件以当前用户权限运行，不是沙箱；'
+          '声明的 calls 只约束宿主 SDK，不限制代码本身。\n\n'
+          '进入市场前需要阅读完整免责声明。',
+        ),
+        const SizedBox(height: 22),
+        LauncherButton(
+          '阅读完整免责声明',
+          kind: LauncherButtonKind.primary,
+          onPressed: _openDocument,
+        ),
+      ],
+    );
+  }
+
+  Widget _reader(BuildContext context, LauncherColors colors) {
+    final enabled = _atBottom && !_saving;
+    return Column(
+      key: const ValueKey('reader'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        const H2('插件免责声明'),
+        const SizedBox(height: 8),
+        const Small('请向下滚动到免责声明底部。读完后，确认按钮会由灰色变为白色。'),
+        const SizedBox(height: 12),
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: colors.fieldBg,
+              border: Border.all(color: colors.line),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            padding: const EdgeInsets.all(14),
+            child: Scrollbar(
+              controller: _scroll,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                child: SelectableText(
+                  widget.content.text,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: LauncherTokens.body,
+                    height: 1.65,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Small(
+          _saving
+              ? '正在保存阅读确认…'
+              : _atBottom
+                  ? '已读到底部，可以确认。'
+                  : '请先滚动到免责声明底部。',
+          color: _error.isEmpty ? colors.text2 : colors.bad,
+        ),
+        if (_error.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 4),
+          Small(_error, color: colors.bad),
+        ],
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Opacity(
+            opacity: enabled ? 1 : 0.72,
+            child: Material(
+              color: enabled ? Colors.white : colors.chipBg,
+              borderRadius: BorderRadius.circular(LauncherTokens.radiusButton),
+              child: InkWell(
+                onTap: enabled ? _confirm : null,
+                borderRadius:
+                    BorderRadius.circular(LauncherTokens.radiusButton),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: enabled ? colors.line : colors.cardBorder,
+                    ),
+                    borderRadius:
+                        BorderRadius.circular(LauncherTokens.radiusButton),
+                  ),
+                  child: Text(
+                    '我已阅读并理解',
+                    style: TextStyle(
+                      color: enabled ? Colors.black : colors.dim,
+                      fontSize: LauncherTokens.control,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
