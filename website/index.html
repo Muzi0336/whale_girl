@@ -9,6 +9,7 @@
   <link rel="canonical" href="https://wgirl.zyyc.cc/">
   <link rel="icon" href="./images/launcher-icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./images/launcher-icon.png">
+  <link rel="preload" as="image" media="(max-width: 760px)" href="./images/whale-summer-mobile.jpg" fetchpriority="high">
   <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./pages.css">
@@ -26,14 +27,20 @@
       <a class="brand" href="#home" aria-label="鲸鲸首页"><img class="brand-icon" src="./images/launcher-icon.png" alt="" width="256" height="256"><span>鲸鲸 <span class="brand-en">Whale Girl</span></span></a>
       <button class="menu-toggle icon-button" aria-label="打开导航" aria-expanded="false" aria-controls="nav-links"><span></span><span></span></button>
       <div class="nav-links" id="nav-links"><a href="./" aria-current="page">首页</a><a href="./downloads/">下载中心</a><a href="./guide/">使用教程</a><a href="./plugins/">插件市场</a><a href="./support/">支持我们</a><a href="./team/">团队</a></div>
-      <div class="nav-actions"><button id="theme-toggle" class="icon-button" aria-label="切换明暗主题"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button><a class="button small" href="./downloads/">免费下载 <span aria-hidden="true">↗</span></a></div>
+      <div class="nav-actions">
+        <a class="repo-star" href="https://github.com/whalegirl12/whale_girl" target="_blank" rel="noopener noreferrer" title="前往 GitHub 给鲸鲸点个 Star">
+          <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 3.05 6.25 6.9 1-5 4.86 1.18 6.89L12 17.75 5.87 21l1.18-6.89-5-4.86 6.9-1Z"/></svg>
+          Star<!-- hub:stars --><!-- /hub:stars -->
+        </a>
+        <button id="theme-toggle" class="icon-button" aria-label="切换明暗主题"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></svg></button><a class="button small" href="./downloads/">免费下载 <span aria-hidden="true">↗</span></a></div>
     </nav>
   </header>
   <main id="main">
     <section class="welcome" id="home" aria-labelledby="welcome-title">
-      <div class="hero-art seaside" aria-hidden="true">
+      <picture class="hero-art seaside" aria-hidden="true">
+        <source media="(max-width: 760px)" type="image/jpeg" srcset="./images/whale-summer-mobile.jpg">
         <img src="./images/whale-summer.webp" width="1902" height="827" alt="" fetchpriority="high">
-      </div>
+      </picture>
       <div class="welcome-inner wrap">
         <a class="version-link" href="#updates"><i></i><!-- release:hero -->探索最新版本<!-- /release:hero --><span aria-hidden="true">→</span></a>
         <h1 id="welcome-title">嗨，我是<span data-whale-mark>鲸鲸</span></h1>

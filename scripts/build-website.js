@@ -261,8 +261,15 @@ function selectFilter(label, key, options) {
   return `<label>${e(label)}<select data-key="${key}"><option value="">全部</option>${options.map(([value, text]) => `<option value="${e(value)}">${e(text)}</option>`).join('')}</select></label>`;
 }
 
+// 小头像随页面到达，旧浏览器仍可选择原始 PNG。
+function memberAvatar(member, prefix) {
+  const png = `<img class="person-avatar" src="${prefix}images/team/${e(member.login)}.png" alt="" width="96" height="96">`;
+  if (!member.avatarWebp) return png;
+  return `<picture><source type="image/webp" srcset="data:image/webp;base64,${member.avatarWebp}">${png}</picture>`;
+}
+
 function teamCards(team, prefix, preview = false) {
-  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading"><img class="person-avatar" src="${prefix}images/team/${e(member.login)}.png" alt="" width="96" height="96" loading="lazy"><div><h${preview ? '3' : '2'}>${e(member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, 'GitHub')}</article>`).join('')}</div>`;
+  return `<div class="team-grid">${team.members.map(member => `<article class="person-card"><div class="person-heading">${memberAvatar(member, prefix)}<div><h${preview ? '3' : '2'}>${e(member.name || member.login)}</h${preview ? '3' : '2'}><p class="person-role">${e(member.role)}</p></div></div>${preview ? '' : `<blockquote>${e(member.message)}</blockquote>`}${link(`https://github.com/${member.login}`, member.name ? '@' + member.login : 'GitHub')}</article>`).join('')}</div>`;
 }
 
 function downloads(releases, latest) {
@@ -484,12 +491,20 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   const tips = { ...rawTips, entries: rawTips.entries.map(item => ({ ...item, channel: item.channel || support.defaultChannel })) };
   if (tips.entries.some(item => !support.channels.some(channel => channel.id === item.channel))) throw new Error('公示记录使用了未登记的支持渠道');
   const team = JSON.parse(fs.readFileSync(path.join(site, 'content/team.json'), 'utf8'));
+  for (const member of team.members) {
+    if (!/^[a-z0-9-]+$/i.test(member.login)) throw new Error('官网成员账号无效');
+    const file = path.join(site, 'images/team', member.login + '.webp');
+    if (fs.existsSync(file)) member.avatarWebp = fs.readFileSync(file, 'base64');
+  }
   let home = render(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), data.latest, releases, { localLinks: true });
+  const preview = fs.readFileSync(path.join(site, 'images/whale-summer-preview.jpg'), 'base64');
+  home = home.replace('class="hero-art seaside"', `class="hero-art seaside" style="--seaside-preview:url(data:image/jpeg;base64,${preview})"`);
   const fill = (name, content) => {
     const slot = new RegExp(`<!-- hub:${name} -->[\\s\\S]*?<!-- /hub:${name} -->`);
     if (!slot.test(home)) throw new Error(`官网模板缺少内容槽：${name}`);
     home = home.replace(slot, () => content);
   };
+  fill('stars', Number.isSafeInteger(data.stars) && data.stars >= 0 ? `<span class="star-count">${data.stars}</span>` : '');
   fill('team', teamCards(team, './', true));
   fill('plugins', plugins.length ? pluginCards(plugins.slice(0, 3), './plugins/') : '<p>社区创作正在生长，欢迎提交你的插件。</p>');
   fill('thanks', `<p class="thanks-line wrap">${e(team.thanks)}</p>`);

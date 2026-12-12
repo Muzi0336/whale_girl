@@ -1,3 +1,29 @@
+.repo-star {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  min-height: 36px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.repo-star svg { fill: #ffcc54; stroke: #b4760c; stroke-linejoin: round; }
+.repo-star:hover { border-color: var(--accent); }
+.star-count { color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 7px; border-left: 1px solid var(--line); }
+@media (min-width: 901px) and (max-width: 1350px) {
+  .header .repo-star ~ .button.small { display: none; }
+}
+@media (max-width: 405px) {
+  .header .brand-en { display: none; }
+  .nav-actions:has(.repo-star) { gap: 4px; }
+  .repo-star { font-size: 13px; gap: 4px; padding-inline: 9px; }
+}
+
 .welcome {
   display: grid;
   align-items: center;
@@ -7,6 +33,7 @@
   min-height: clamp(535px, 42.8vw, 805px);
 }
 .hero-art.seaside {
+  display: block;
   position: absolute;
   inset: 0;
   grid-area: auto;
@@ -168,10 +195,28 @@ section.highlights .highlights-list .story-caption {
 @media (max-width: 760px) {
   .welcome { display: flex; flex-direction: column-reverse; text-align: center; min-height: auto; }
   .welcome-inner { padding-block: 27px 0; }
-  .hero-art.seaside { position: relative; width: 100%; height: min(82vw, 425px); margin-top: 4px; }
+  /* 预览和高清图共用裁切位置。弱网或请求失败时保留内嵌的预览。 */
+  .hero-art.seaside {
+    position: relative;
+    z-index: auto;
+    width: 100%;
+    height: 82vw;
+    max-height: 425px;
+    margin-top: 4px;
+    background-image: var(--seaside-preview, none);
+    background-size: cover;
+    background-position: 90% center;
+  }
   .seaside img, [data-theme="dark"] .seaside img {
     object-position: 90% center;
-    mask-image: linear-gradient(transparent, black 16%, black 89%, transparent);
+    mask-image: none;
+  }
+  .seaside::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(var(--bg), transparent 13%, transparent 88%, var(--bg));
+    pointer-events: none;
   }
   .version-link { font-size: 12px; padding: 5px 12px; }
   .welcome h1 { margin: 15px 0 8px; font-size: clamp(39px, 11.7vw, 58px); }

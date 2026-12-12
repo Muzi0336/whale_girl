@@ -96,6 +96,14 @@ async function main() {
     assert.match(read('support/transparency/index.html'), /尚未公布打赏记录/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const team = read('team/index.html');
+    assert.ok(home.includes('class="repo-star" href="https://github.com/whalegirl12/whale_girl"'));
+    assert.ok(!home.includes('class="star-count"'), '没有 Star 数据时仍保留仓库入口');
+    assert.ok(home.includes('--seaside-preview:url(data:image/jpeg;base64,'));
+    for (const page of [home, team]) {
+      assert.ok(page.includes('href="https://github.com/whalegirl12"') && page.includes('@whalegirl12'));
+      assert.ok(!page.includes('images/team/Banan1cee.png'));
+      assert.equal((page.match(/srcset="data:image\/webp;base64,/g) || []).length, 3);
+    }
     assert.match(team, /Muzi0336/);
     assert.match(team, /记忆系统开发/);
     const thanks = team.indexOf('致谢与贡献者');

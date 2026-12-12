@@ -213,3 +213,9 @@ html[data-motion="paused"] .motion-item{opacity:1!important;translate:none!impor
   .page-main .page-lead { font-size: 14px; line-height: 1.75; }
 }
 .release-notes { overflow-wrap: anywhere; }
+
+.person-heading picture { display: flex; flex: none; }
+@media (max-width: 760px) {
+  /* 不让三份桌面字体与首屏图片争用手机带宽。 */
+  body { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; }
+}
