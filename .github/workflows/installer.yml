@@ -185,7 +185,7 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.50.2'
-          cache: true
+          cache: false
 
       - name: 缓存运行环境（python + node.exe + 指纹）
         id: runtime-cache
@@ -207,28 +207,31 @@ jobs:
           restore-keys: |
             whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}
 
-      - name: 构建运行环境（node.exe + CPython 3.12 + 桥接依赖）
+      - name: 构建 Flutter 启动器与运行环境
         shell: pwsh
         env:
-          CACHE_HIT: ${{ steps.runtime-cache.outputs.cache-hit }}
+          LAUNCHER_HIT: ${{ steps.launcher.outputs.cache-hit }}
+          CL: /MP
+          CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: |
-          Write-Output "缓存命中：$env:CACHE_HIT"
-          # 构建机在境外，用官方 PyPI；国内镜像只在本地手动构建时用
-          pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
+          $runtime = Start-Job -WorkingDirectory $PWD.Path -ScriptBlock {
+            pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
+            if ($LASTEXITCODE -ne 0) { throw "运行环境构建失败：$LASTEXITCODE" }
+          }
+          try {
+            if ($env:LAUNCHER_HIT -ne 'true') {
+              pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version
+              if ($LASTEXITCODE -ne 0) { throw "启动器构建失败：$LASTEXITCODE" }
+            }
+            Receive-Job $runtime -Wait -ErrorAction Stop
+            if ($runtime.State -ne 'Completed') { throw '运行环境构建未完成' }
+          } finally {
+            Remove-Job $runtime -Force
+          }
 
       - name: 下载 VB-CABLE 官方驱动（校验签名，不安装）
         shell: pwsh
         run: pwsh -NoProfile -File scripts/fetch-vb-cable.ps1
-
-      - name: 构建 Flutter 启动器
-        shell: pwsh
-        if: steps.launcher.outputs.cache-hit != 'true'
-        env:
-          CL: /MP
-          CMAKE_BUILD_PARALLEL_LEVEL: '4'
-        run: |
-          pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 校验启动器文件与版本
         shell: pwsh

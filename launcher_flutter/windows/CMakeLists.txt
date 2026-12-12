@@ -57,6 +57,13 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# Reuse the Windows SDK headers across the WebView plugin's C++ sources.
+if(MSVC AND TARGET flutter_inappwebview_windows_plugin AND COMMAND target_precompile_headers)
+  target_precompile_headers(flutter_inappwebview_windows_plugin PRIVATE
+    "$<$<COMPILE_LANGUAGE:CXX>:<windows.h$<ANGLE-R>>"
+    "$<$<COMPILE_LANGUAGE:CXX>:<WebView2.h$<ANGLE-R>>")
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
