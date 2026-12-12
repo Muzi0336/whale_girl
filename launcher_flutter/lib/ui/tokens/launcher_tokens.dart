@@ -3,8 +3,8 @@ import 'package:flutter/painting.dart';
 class LauncherTokens {
   const LauncherTokens._();
 
-  static const double windowWidth = 1240;
-  static const double windowHeight = 800;
+  static const double windowWidth = 1920;
+  static const double windowHeight = 1080;
   static const double minWindowWidth = 880;
   static const double minWindowHeight = 508;
   static const double topBarHeight = 58;

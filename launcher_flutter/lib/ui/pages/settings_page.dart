@@ -123,13 +123,42 @@ class _SettingsPageState extends State<SettingsPage> {
       _settings = settingsResult;
 
       final providers = settingsResult['providers'];
+      const providerOrder = <String>[
+        'deepseek',
+        'zhipu',
+        'siliconflow',
+        'qwen',
+        'doubao',
+        'ollama',
+        'custom',
+        'opencode'
+      ];
       _providers = providers is Map
-          ? providers.keys.map((key) => '$key').toList(growable: false)
+          ? <String>[
+              ...providerOrder.where((key) => providers.containsKey(key)),
+              ...providers.keys.map((key) => '$key').where(
+                    (key) => !providerOrder.contains(key) && key != 'tju',
+                  ),
+            ]
           : <String>[];
 
-      _fill(_provider, _read('provider'));
+      final savedProvider = _read('provider');
+      final migrateTju = savedProvider == 'tju';
+      _fill(_provider, migrateTju ? 'deepseek' : savedProvider);
       _fill(_baseUrl, _read('baseUrl'));
-      _fill(_model, _read('model'));
+      _fill(
+          _model,
+          migrateTju
+              ? '${((_settings['providers'] as Map?)?['deepseek'] as Map?)?['model'] ?? 'deepseek-flash'}'
+              : _read('model'));
+      if (migrateTju) {
+        final deepseek =
+            ((_settings['providers'] as Map?)?['deepseek'] as Map?);
+        if (deepseek != null) {
+          _fill(
+              _baseUrl, '${deepseek['baseUrl'] ?? 'https://api.deepseek.com'}');
+        }
+      }
       const provider = 'deepseek';
       _fill(_temperature, _read('$provider.temperature', fallback: '0.95'));
       _fill(_maxTokens, _read('$provider.maxTokens', fallback: '700'));
@@ -155,6 +184,9 @@ class _SettingsPageState extends State<SettingsPage> {
         _loading = false;
         _status = '设置已读取。修改后 3 秒或失去焦点自动保存。';
       });
+      if (migrateTju) {
+        _reportSave(_saveChat);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -761,20 +793,36 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _chatFields() {
     final providerItems = <String>{
-      if (_provider.text.trim().isNotEmpty) _provider.text.trim(),
       ..._providers,
+      if (_provider.text.trim().isNotEmpty &&
+          !_providers.contains(_provider.text.trim()) &&
+          _provider.text.trim() != 'tju')
+        _provider.text.trim(),
     }.toList(growable: false);
+    final providerInfo = (_settings['providers'] as Map?)?[_provider.text];
+    final providerHint =
+        providerInfo is Map ? '${providerInfo['hint'] ?? ''}' : '';
     return <Widget>[
       FieldRow(
-        label: '模型服务',
-        child: providerItems.isEmpty
-            ? LauncherField(
+        label: '模型服务商',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (providerItems.isEmpty)
+              LauncherField(
                 controller: _provider,
                 hint: '例如 deepseek、qwen、custom',
               )
-            : LauncherCombo(
+            else
+              LauncherCombo(
                 value: _provider.text,
                 items: providerItems,
+                itemLabels: {
+                  for (final key in providerItems)
+                    key:
+                        '${((_settings['providers'] as Map?)?[key] as Map?)?['label'] ?? key}（$key）',
+                },
                 onChanged: (value) {
                   if (value == null) return;
                   final providers = _settings['providers'];
@@ -788,6 +836,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   });
                 },
               ),
+            if (providerHint.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 5),
+              Small(providerHint),
+            ],
+          ],
+        ),
       ),
       const SizedBox(height: 10),
       FieldRow(

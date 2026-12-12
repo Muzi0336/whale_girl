@@ -281,7 +281,7 @@ class LauncherCard extends StatelessWidget {
     final tokens = LauncherTheme.of(context).tokens;
     return Container(
       margin: margin,
-      padding: padding,
+      padding: _denseDesktopPadding(context, padding, tokens),
       decoration: BoxDecoration(
         color: color ?? c.cardBg,
         border: Border.all(color: borderColor ?? c.cardBorder),
@@ -610,10 +610,12 @@ class LauncherCombo extends StatelessWidget {
     this.width,
     this.enabled = true,
     this.autoSave = true,
+    this.itemLabels = const <String, String>{},
   });
 
   final String value;
   final List<String> items;
+  final Map<String, String> itemLabels;
   final ValueChanged<String?>? onChanged;
   final double? width;
   final bool enabled;
@@ -639,7 +641,8 @@ class LauncherCombo extends StatelessWidget {
           items: items
               .map((item) => DropdownMenuItem<String>(
                     value: item,
-                    child: Text(item, overflow: TextOverflow.ellipsis),
+                    child: Text(itemLabels[item] ?? item,
+                        overflow: TextOverflow.ellipsis),
                   ))
               .toList(),
           onChanged: enabled && onChanged != null
@@ -901,16 +904,21 @@ class _PageScrollState extends State<PageScroll> {
   @override
   Widget build(BuildContext context) {
     final tokens = LauncherTheme.of(context).tokens;
+    final viewport = MediaQuery.sizeOf(context);
+    final compactDesktop = viewport.width >= 1200 && viewport.height >= 900;
+    final basePadding = widget.padding ??
+        (viewport.width <= 600
+            ? const EdgeInsets.fromLTRB(12, 16, 12, 16)
+            : LauncherTokens.pagePadding);
+    final pagePadding = compactDesktop
+        ? EdgeInsets.fromLTRB(
+            basePadding.horizontal / 2, 8, basePadding.horizontal / 2, 8)
+        : basePadding;
     return Scrollbar(
       controller: _scroll,
       child: SingleChildScrollView(
         controller: _scroll,
-        padding: _scalePadding(
-            widget.padding ??
-                (MediaQuery.sizeOf(context).width <= 600
-                    ? const EdgeInsets.fromLTRB(12, 16, 12, 16)
-                    : LauncherTokens.pagePadding),
-            tokens),
+        padding: _scalePadding(pagePadding, tokens),
         child: widget.child,
       ),
     );
@@ -1073,6 +1081,22 @@ Future<bool> showAppDialog(
                     height: 1.55)))),
   );
   return result ?? false;
+}
+
+EdgeInsetsGeometry _denseDesktopPadding(
+  BuildContext context,
+  EdgeInsetsGeometry value,
+  LauncherChromeTokens tokens,
+) {
+  final scaled = _scalePadding(value, tokens);
+  final size = MediaQuery.sizeOf(context);
+  if (size.width < 1200 || size.height < 900 || scaled is! EdgeInsets) {
+    return scaled;
+  }
+  // Preserve horizontal breathing room while reclaiming vertical space on
+  // high-resolution desktop pages.
+  return EdgeInsets.fromLTRB(
+      scaled.left, scaled.top * 0.82, scaled.right, scaled.bottom * 0.82);
 }
 
 EdgeInsetsGeometry _scalePadding(

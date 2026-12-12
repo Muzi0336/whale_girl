@@ -10,6 +10,7 @@ import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
+import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
 import 'package:whale_launcher/main.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
@@ -90,6 +91,10 @@ void main() {
     );
     final controller = LauncherAppController(
       platform: LauncherPlatform(Directory.systemTemp.path),
+      pluginMarket: PluginMarketService(
+        rootDirectory: Directory.systemTemp.path,
+        client: MockClient((_) async => http.Response('[]', 200)),
+      ),
       api: LauncherApi(
         client: MockClient((request) async {
           return http.Response(
@@ -139,6 +144,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull, reason: page.name);
     }
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pump();
     final selectedBorder =
         tester.widgetList<Container>(find.byType(Container)).where((container) {
       final decoration = container.decoration;

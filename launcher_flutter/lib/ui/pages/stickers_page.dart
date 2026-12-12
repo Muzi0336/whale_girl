@@ -485,7 +485,10 @@ class _StickersPageState extends State<StickersPage> {
               LauncherCard(
                 padding: const EdgeInsets.all(12),
                 child: SizedBox(
-                  height: 330,
+                  height: MediaQuery.sizeOf(context).width >= 1200 &&
+                          MediaQuery.sizeOf(context).height >= 900
+                      ? 250
+                      : 330,
                   child: _loading
                       ? Center(
                           child:

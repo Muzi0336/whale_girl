@@ -433,17 +433,19 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             builder: (context, constraints) {
               final checks = _checks(colors);
               final logs = _logCard(colors);
+              final compactDesktop = MediaQuery.sizeOf(context).width >= 1200 &&
+                  MediaQuery.sizeOf(context).height >= 900;
               if (constraints.maxWidth < 760) {
                 return Column(
                   children: <Widget>[
                     checks,
                     const SizedBox(height: 12),
-                    SizedBox(height: 480, child: logs),
+                    SizedBox(height: compactDesktop ? 370 : 480, child: logs),
                   ],
                 );
               }
               return SizedBox(
-                height: 480,
+                height: compactDesktop ? 370 : 480,
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[

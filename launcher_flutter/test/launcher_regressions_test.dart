@@ -154,6 +154,7 @@ void main() {
   });
 
   for (final size in const <Size>[
+    Size(1920, 1080),
     Size(1240, 800),
     Size(880, 800),
     Size(880, 508),
@@ -206,11 +207,20 @@ void main() {
           'plugins' => PluginsPage(controller: c),
           _ => const SizedBox.shrink(),
         };
-        await tester.pumpWidget(themed(child));
+        final fitPage = size == const Size(1920, 1080) &&
+            ['status', 'bridge', 'diagnostics', 'stickers'].contains(page);
+        await tester.pumpWidget(
+            themed(fitPage ? SizedBox(height: 992, child: child) : child));
         await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 80)));
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
+        if (fitPage) {
+          final scrollable =
+              tester.state<ScrollableState>(find.byType(Scrollable).first);
+          expect(scrollable.position.maxScrollExtent, 0,
+              reason: '$page should fit in the 1920×1080 app content area');
+        }
         await tester.drag(
           find.byType(SingleChildScrollView).first,
           const Offset(0, -1200),

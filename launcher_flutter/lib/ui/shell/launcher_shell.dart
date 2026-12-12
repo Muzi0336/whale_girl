@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/theme/launcher_executable_theme.dart';
+import '../../data/api/launcher_announcements.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../pages/bridge_page.dart';
 import '../pages/diagnostics_page.dart';
@@ -418,13 +419,25 @@ class _TopBar extends StatelessWidget {
                       _TopIcon(
                         icon: Icons.notifications_none_rounded,
                         tooltip: '通知',
-                        onTap: () => showAppDialog(
-                          context,
-                          title: '通知',
-                          body: snap.error.isEmpty ? '暂无新通知。' : snap.error,
-                          confirm: '知道了',
-                          cancel: '关闭',
-                        ),
+                        onTap: () async {
+                          final notices = await LauncherAnnouncements(
+                            controller.platform.dataDirectory,
+                          ).load();
+                          if (!context.mounted) return;
+                          final body = notices.isEmpty
+                              ? '暂时没有公告。有新消息时会在这里显示。'
+                              : notices
+                                  .map((item) =>
+                                      '${item.title.isEmpty ? '公告' : item.title}\n${item.body}')
+                                  .join('\n\n');
+                          await showAppDialog(
+                            context,
+                            title: '公告',
+                            body: body,
+                            confirm: '知道了',
+                            cancel: '关闭',
+                          );
+                        },
                       ),
                       _TopIcon(
                         icon: controller.config.isDark
@@ -567,6 +580,7 @@ class _Sidebar extends StatelessWidget {
     final width = compact
         ? LauncherTokens.compactSidebarWidth
         : LauncherTokens.sidebarWidth;
+    final denseDesktop = MediaQuery.sizeOf(context).height >= 900;
     const groups = <String>['工作台', '连接', '系统'];
     return Container(
       width: width,
@@ -574,7 +588,7 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          const SizedBox(height: 16),
+          SizedBox(height: denseDesktop ? 8 : 16),
           Expanded(
             child: SingleChildScrollView(
               padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 13),
@@ -585,7 +599,14 @@ class _Sidebar extends StatelessWidget {
                     if (!compact)
                       Padding(
                         padding: EdgeInsets.fromLTRB(
-                            9, group == '工作台' ? 0 : 17, 6, 7),
+                            9,
+                            group == '工作台'
+                                ? 0
+                                : denseDesktop
+                                    ? 9
+                                    : 17,
+                            6,
+                            denseDesktop ? 5 : 7),
                         child: Text(
                           group,
                           style: TextStyle(
@@ -607,6 +628,7 @@ class _Sidebar extends StatelessWidget {
                         page: page,
                         selected: controller.page == page,
                         compact: compact,
+                        dense: denseDesktop,
                         onTap: () => controller.selectPage(page),
                       ),
                   ],
@@ -615,8 +637,8 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
           Padding(
-            padding:
-                EdgeInsets.fromLTRB(compact ? 9 : 13, 10, compact ? 9 : 13, 12),
+            padding: EdgeInsets.fromLTRB(compact ? 9 : 13,
+                denseDesktop ? 6 : 10, compact ? 9 : 13, denseDesktop ? 7 : 12),
             child: compact
                 ? Column(children: <Widget>[
                     _MiniLink(
@@ -660,11 +682,13 @@ class _NavItem extends StatelessWidget {
     required this.page,
     required this.selected,
     required this.compact,
+    required this.dense,
     required this.onTap,
   });
   final LauncherPage page;
   final bool selected;
   final bool compact;
+  final bool dense;
   final VoidCallback onTap;
 
   IconData get icon => switch (page) {
@@ -686,7 +710,7 @@ class _NavItem extends StatelessWidget {
     final shape =
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(12));
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: EdgeInsets.only(bottom: dense ? 2 : 4),
       child: Tooltip(
         message: compact ? page.label : '',
         child: Material(
@@ -697,7 +721,11 @@ class _NavItem extends StatelessWidget {
             customBorder: shape,
             hoverColor: colors.hover,
             child: SizedBox(
-              height: compact ? 46 : 42,
+              height: compact
+                  ? 46
+                  : dense
+                      ? 38
+                      : 42,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 11),
                 child: Row(

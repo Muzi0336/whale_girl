@@ -53,6 +53,8 @@ class LauncherPlatform {
       File(p.join(rootDirectory, 'server.js')).existsSync();
 
   Future<void> _localTail = Future<void>.value();
+  Map<String, dynamic>? _localSnapshot;
+  DateTime _localSnapshotAt = DateTime.fromMillisecondsSinceEpoch(0);
   Future<Map<String, dynamic>?> localConfiguration(String path,
       [Object? body]) {
     final result = _localTail.then((_) => _runLocalConfiguration(path, body));
@@ -91,6 +93,16 @@ class LauncherPlatform {
       '/api/moments/publish-settings'
     };
     if (!(body == null ? reads : writes).contains(path)) return null;
+    if (body == null && path != '/api/stickers/status') {
+      final cached = _localSnapshot;
+      if (cached != null &&
+          DateTime.now().difference(_localSnapshotAt) <
+              const Duration(seconds: 10)) {
+        return cached[path] is Map<String, dynamic>
+            ? Map<String, dynamic>.from(cached[path] as Map<String, dynamic>)
+            : null;
+      }
+    }
     final process = await Process.start(
         nodeRuntime,
         [
@@ -117,6 +129,12 @@ class LauncherPlatform {
     }
     await errors;
     final data = jsonDecode(await output) as Map<String, dynamic>;
+    if (body != null && data['ok'] == true) {
+      _localSnapshot = null;
+    } else if (body == null && path != '/api/stickers/status') {
+      _localSnapshot = data;
+      _localSnapshotAt = DateTime.now();
+    }
     return body != null || path == '/api/stickers/status'
         ? data
         : data[path] as Map<String, dynamic>?;

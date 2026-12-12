@@ -93,6 +93,20 @@ void main() {
               'baseUrl': 'https://visual.test/v1'
             },
             'providers': {
+              'deepseek': {
+                'label': 'DeepSeek 官方',
+                'baseUrl': 'https://api.deepseek.com',
+                'model': 'deepseek-flash',
+                'models': ['deepseek-flash'],
+                'visionModels': <String>[]
+              },
+              'tju': {
+                'label': '天津大学',
+                'baseUrl': 'https://ai.tju.edu.cn/api/v3',
+                'model': 'tju-llm',
+                'models': ['tju-llm'],
+                'visionModels': <String>[]
+              },
               'visual': {
                 'label': 'Visual',
                 'baseUrl': 'https://visual.test/v1',
@@ -176,9 +190,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes, isEmpty, reason: 'programmatic loading must not save');
     final provider = find.byType(LauncherCombo).first;
+    final dropdown = tester.widget<DropdownButton<String>>(find.descendant(
+        of: provider, matching: find.byType(DropdownButton<String>)));
+    expect(dropdown.items!.first.value, 'deepseek');
+    expect(dropdown.items!.any((item) => item.value == 'tju'), isFalse);
+    expect(dropdown.items!.map((item) => (item.child as Text).data),
+        contains('Text（text）'));
     await tester.tap(provider);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('text').last);
+    await tester.tap(find.text('Text（text）').last);
     await tester.pumpAndSettle();
     expect(
         writes.where((item) => item['path'] == '/api/settings'), hasLength(1));

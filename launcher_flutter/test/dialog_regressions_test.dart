@@ -63,7 +63,9 @@ class DialogMarket extends PluginMarketService {
   @override
   Future<List<PluginCatalogEntry>> catalog({bool force = false}) async => [];
   @override
-  Future<List<PersonaCatalogEntry>> personaCatalog() async => [];
+  Future<List<PersonaCatalogEntry>> personaCatalog(
+          {bool force = false}) async =>
+      [];
   @override
   Future<List<PersonaCatalogEntry>> installedPersonas() async => [];
   @override
@@ -226,8 +228,8 @@ void main() {
     await tester.tap(find.text('阅读完整免责声明'));
     await settleIo(tester);
     await tester.pumpAndSettle();
-    expect(tester.widget<Dialog>(find.byType(Dialog)).backgroundColor!.a, 1);
-    await tester.tap(find.text('关闭').last);
+    expect(find.text('插件免责声明'), findsOneWidget);
+    await tester.tap(find.text('← 返回插件市场'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('我已阅读并理解，继续使用'));
     await settleIo(tester);
@@ -252,13 +254,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('弹窗测试插件'));
     await tester.pumpAndSettle();
-    expect(tester.widget<Dialog>(find.byType(Dialog)).backgroundColor!.a, 1);
-    expect(find.text('关闭').hitTestable(), findsOneWidget);
+    expect(find.text('弹窗测试插件'), findsOneWidget);
+    expect(find.text('卸载'), findsOneWidget);
+    await tester.ensureVisible(find.text('卸载'));
+    await tester.pumpAndSettle();
     expect(find.text('卸载').hitTestable(), findsOneWidget);
     await tester.tap(find.text('设置').last);
     await tester.pumpAndSettle();
-    final editor = find.descendant(
-        of: find.byType(LauncherDialog), matching: find.byType(TextField));
+    final editor = find.byType(TextField).last;
     expect(find.textContaining('当前设置不符合插件声明'), findsOneWidget);
     expect(tester.widget<TextField>(editor).controller!.text,
         contains('invalid-old-value'));
@@ -267,11 +270,13 @@ void main() {
     expect(find.text('返回表单'), findsOneWidget,
         reason: 'invalid old value must not be silently converted');
     await tester.enterText(editor, '{');
+    await tester.ensureVisible(find.text('保存设置'));
     await tester.tap(find.text('保存设置'));
     await tester.pumpAndSettle();
     expect(find.textContaining('保存失败'), findsOneWidget);
-    expect(find.byType(LauncherDialog), findsOneWidget);
+    expect(find.text('保存设置'), findsOneWidget);
     await tester.enterText(editor, '{"value":"wrong type"}');
+    await tester.ensureVisible(find.text('保存设置'));
     await tester.tap(find.text('保存设置'));
     await tester.pumpAndSettle();
     expect(find.textContaining('类型必须为 integer'), findsOneWidget);
@@ -281,6 +286,7 @@ void main() {
         '{"value":"wrong type"}');
     market.failSave = true;
     await tester.enterText(editor, '{"value":3}');
+    await tester.ensureVisible(find.text('保存设置'));
     await tester.tap(find.text('保存设置'));
     await tester.pumpAndSettle();
     expect(find.textContaining('test disk full'), findsOneWidget);
@@ -289,7 +295,7 @@ void main() {
     await tester.tap(find.text('保存设置'));
     await settleIo(tester);
     await tester.pumpAndSettle();
-    expect(find.byType(LauncherDialog), findsNothing);
+    expect(find.text('保存设置'), findsNothing);
     expect(market.saved, {'value': 3});
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

@@ -11,6 +11,54 @@ import 'package:whale_launcher/main.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 
 void main() {
+  testWidgets(
+      '1920x1080 default window shows all sidebar navigation without scroll',
+      (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final controller = LauncherAppController(
+      platform: LauncherPlatform(Directory.systemTemp.path),
+      api: LauncherApi(
+        client: MockClient((request) async => http.Response(
+              jsonEncode(<String, dynamic>{
+                'ok': true,
+                'config': <String, dynamic>{},
+                'items': <dynamic>[],
+                'emotions': <dynamic>[],
+                'presets': <dynamic>[],
+                'persona': <String, dynamic>{},
+                'accounts': <dynamic>[],
+              }),
+              200,
+            )),
+      ),
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(LauncherApp(controller: controller));
+    await tester.pump(const Duration(milliseconds: 300));
+    for (final label in const [
+      '状态',
+      '人设',
+      '表情包',
+      '语音发送',
+      '朋友圈',
+      '主动与提醒',
+      '微信桥接',
+      '诊断',
+      '插件市场',
+      '设置',
+    ]) {
+      expect(find.text(label).hitTestable(), findsWidgets, reason: label);
+    }
+    final sidebarScroll = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    expect(sidebarScroll.position.maxScrollExtent, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('persona fits inside the shell at 390 px', (tester) async {
     FlutterErrorDetails? details;
     final previousOnError = FlutterError.onError;
