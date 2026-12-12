@@ -60,7 +60,6 @@ Name: "chinese"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
-Name: "phoneconsole"; Description: "预装手机远程控制（不自动联网）"; GroupDescription: "附加任务："
 
 [Dirs]
 ; ProgramData 的安装目录由管理员保护；只有用户数据目录需要运行期写入。
@@ -79,7 +78,7 @@ Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
 ; 旧测试版把 Key 放在独立的第 3 步，新版在第 2 步显示 Key。
-Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: phoneconsole
+Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"
 ; 旧安装器把 Flutter 插件和 WPF 启动器直接散落在根目录。升级时先清空，
 ; 再由本次 [Files] 重新写入当前构建实际需要的文件。
 Type: files; Name: "{app}\*.dll"
@@ -118,14 +117,14 @@ Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubd
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
       Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
-Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: phoneconsole
+Source: "..\tools\remote-console\1 - 下载或安装 Tailscale.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\2 - 一键打开控制台.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; runtime：内置 node.exe + CPython；wheelhouse/dotnet 是旧构建残留，不进新包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
@@ -139,12 +138,12 @@ Source: "..\runtime\vb-cable\*"; DestDir: "{app}\VB-CABLE虚拟声卡"; \
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
-Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"; Tasks: phoneconsole
+Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"
 
 [Run]
 Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（安装包在「VB-CABLE虚拟声卡」文件夹里；VB-Audio Donationware）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
 Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall skipifsilent runasoriginaluser
-Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "安装手机远程控制依赖 Tailscale（会打开可见窗口，可取消）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
+Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "安装手机远程控制（Tailscale，会打开可见窗口，可取消）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
 
 [UninstallDelete]
 ; 安装标记只在安装目录存在；卸载时清掉，避免残留目录被误认成安装态。
