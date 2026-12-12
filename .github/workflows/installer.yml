@@ -415,8 +415,8 @@ jobs:
             return $p
           }
 
-          # 保留默认勾选的控制台，CI 不下载或安装系统级 Tailscale。
-          $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS="!phoneconsole\tailscale"', "/DIR=$dir", "/LOG=$log")
+          # 保留默认勾选的控制台；安装器本身不做任何网络下载。
+          $installArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/MERGETASKS="phoneconsole"', "/DIR=$dir", "/LOG=$log")
           Write-Output '阶段 1/5 静默安装…'
           $proc = Invoke-Quiet $setup $installArgs 900 '静默安装' $log
           Write-Output "安装程序退出码：$($proc.ExitCode)"
@@ -573,7 +573,7 @@ jobs:
 
           # 安装器是 GUI 子系统程序：必须 Start-Process + 显式超时，卡住时能杀进程并留证据。
           function Invoke-Setup([string]$label, [string]$logPath) {
-            $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/MERGETASKS="!phoneconsole\tailscale"',"/DIR=$dir","/LOG=$logPath") -PassThru
+            $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/MERGETASKS="phoneconsole"',"/DIR=$dir","/LOG=$logPath") -PassThru
             if (-not $p.WaitForExit(900000)) {
               try { $p.Kill() } catch { }
               Write-Output "::error title=$label 超时::900 秒没结束，已杀进程；日志见 $logPath"

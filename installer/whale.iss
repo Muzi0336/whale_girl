@@ -60,8 +60,7 @@ Name: "chinese"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
-Name: "phoneconsole"; Description: "预装手机远程控制"; GroupDescription: "附加任务："
-Name: "phoneconsole\tailscale"; Description: "从官网下载并安装 Tailscale（需要联网）"
+Name: "phoneconsole"; Description: "预装手机远程控制（不自动联网）"; GroupDescription: "附加任务："
 
 [Dirs]
 ; ProgramData 的安装目录由管理员保护；只有用户数据目录需要运行期写入。
@@ -127,7 +126,6 @@ Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"
 Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
 Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion; Tasks: phoneconsole
 Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs; Tasks: phoneconsole
-Source: "..\scripts\install-tailscale.ps1"; Flags: dontcopy
 ; runtime：内置 node.exe + CPython；wheelhouse/dotnet 是旧构建残留，不进新包
 ; （它也是 CPython 标准库 python312.zip 所在目录，所以绝不能整体排除 *.zip）
 ; 注意：pythonwin 目录里放着 win32ui.pyd / win32uiole.pyd，wechatauto 截图要用，绝不能整目录排除。
@@ -146,6 +144,7 @@ Name: "{group}\手机远程控制"; Filename: "{app}\手机远程控制"; Tasks:
 [Run]
 Filename: "{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe"; Description: "安装 VB-CABLE 虚拟声卡（安装包在「VB-CABLE虚拟声卡」文件夹里；VB-Audio Donationware）"; Verb: "runas"; Flags: shellexec postinstall skipifsilent unchecked; Check: FileExists(ExpandConstant('{app}\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'))
 Filename: "{app}\{#AppExe}"; Description: "启动{#AppName}"; Flags: postinstall skipifsilent runasoriginaluser
+Filename: "{cmd}"; Parameters: "/c ""{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd"""; Description: "安装手机远程控制依赖 Tailscale（会打开可见窗口，可取消）"; Flags: postinstall nowait skipifsilent unchecked runasoriginaluser; Check: FileExists(ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd'))
 
 [UninstallDelete]
 ; 安装标记只在安装目录存在；卸载时清掉，避免残留目录被误认成安装态。
@@ -169,9 +168,6 @@ Type: files; Name: "{app}\data\icudtl.dat"
 ; 用户备份默认保留，重装时仍可恢复。
 
 [Code]
-var
-  TailscaleNeedsRestart: Boolean;
-
 { ── 升级 / 卸载前关掉正在运行的鲸鲸 ──────────────────────────────
   Setup 段的 CloseApplications=yes 走的是 Restart Manager。旧版启动器默认提权，
   手动以管理员启动也会提权，RM 停不掉完整性级别更高的进程，于是覆盖
@@ -273,48 +269,6 @@ begin
               '请手动退出鲸鲸（任务管理器结束 WhaleLauncher.exe）后重试。';
 end;
 
-procedure InstallTailscale;
-var
-  Architecture, Parameters: String;
-  ExitCode: Integer;
-begin
-  if RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\Tailscale') then
-    Exit;
-
-  if IsArm64 then
-    Architecture := 'arm64'
-  else
-    Architecture := 'amd64';
-
-  try
-    ExtractTemporaryFile('install-tailscale.ps1');
-    Parameters := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-      ExpandConstant('{tmp}\install-tailscale.ps1') + '" -Architecture ' + Architecture;
-    if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      Parameters, '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode, nil) then
-    begin
-      Log('Tailscale 安装返回：' + IntToStr(ExitCode));
-      if (ExitCode = 0) or (ExitCode = 3010) then
-      begin
-        TailscaleNeedsRestart := ExitCode = 3010;
-        Exit;
-      end;
-    end
-    else
-      Log('无法启动 Tailscale 安装脚本：' + IntToStr(ExitCode));
-  except
-    Log('Tailscale 安装出错：' + GetExceptionMessage);
-  end;
-
-  SuppressibleMsgBox('鲸鲸已安装。Tailscale 未装好，若要使用手机远程控制，请联网后双击' + #13#10 +
-    ExpandConstant('{app}\手机远程控制\1 - 下载或安装 Tailscale.cmd') + '。', mbInformation, MB_OK, IDOK);
-end;
-
-function NeedRestart: Boolean;
-begin
-  Result := TailscaleNeedsRestart;
-end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
@@ -335,8 +289,6 @@ begin
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');
 
-    if WizardIsTaskSelected('phoneconsole\tailscale') then
-      InstallTailscale();
   end;
 end;
 
