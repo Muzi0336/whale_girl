@@ -1,12 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
 import '../../app/launcher_theme.dart';
+import '../../platform/disclaimer_ack_store.dart';
 import '../../platform/launcher_docs.dart';
 import '../../data/plugins/plugin_market_service.dart';
 import '../../ui/tokens/launcher_tokens.dart';
@@ -37,6 +35,8 @@ class _PluginsPageState extends State<PluginsPage> {
   LauncherAppController get c => widget.controller;
   PluginMarketService get market => c.pluginMarket;
   LauncherDocs get docs => LauncherDocs(c.platform.rootDirectory);
+  DisclaimerAckStore get disclaimerStore =>
+      DisclaimerAckStore(c.platform.rootDirectory);
 
   @override
   void initState() {
@@ -97,48 +97,54 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  String get _disclaimerPath =>
-      p.join(c.platform.dataDirectory, 'plugins', 'disclaimer-ack.json');
-
   Future<bool> _loadDisclaimerAcknowledgement() async {
     try {
       final content = await docs.read(LauncherDocs.disclaimer);
-      final file = File(_disclaimerPath);
-      if (!await file.exists()) return false;
-      final value = jsonDecode(await file.readAsString());
-      return value is Map<String, dynamic> &&
-          value['accepted'] == true &&
-          value['documentHash'] == content.sha256Hex;
+      try {
+        final value = await c.api.config();
+        final root = value['config'];
+        final config = root is Map<String, dynamic>
+            ? root
+            : Map<String, dynamic>.from(value);
+        if (disclaimerStore.isAcknowledged(config, content.sha256Hex)) {
+          return true;
+        }
+      } catch (_) {
+        // 内核没启动时仍按旧 WPF 的本地 config.json 标记判断。
+      }
+      return await disclaimerStore.isLocallyAcknowledged(content.sha256Hex);
     } catch (_) {
       return false;
     }
   }
 
   Future<bool> _acceptDisclaimer(String documentHash) async {
-    final file = File(_disclaimerPath);
-    await file.parent.create(recursive: true);
-    final temporary =
-        File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
-    await temporary.writeAsString(
-      jsonEncode(<String, dynamic>{
-        'accepted': true,
-        'documentHash': documentHash,
-        'acceptedAt': DateTime.now().toUtc().toIso8601String(),
-        'version': 2,
-      }),
-      flush: true,
-    );
-    if (await file.exists()) await file.delete();
-    await temporary.rename(file.path);
-    final value = jsonDecode(await file.readAsString());
-    if (value is! Map<String, dynamic> ||
-        value['accepted'] != true ||
-        value['documentHash'] != documentHash) {
+    final patch = <String, dynamic>{
+      'plugins.disclaimer.acknowledged': true,
+      'plugins.disclaimer.documentHash': documentHash,
+    };
+    try {
+      await c.api.patchConfig(patch);
+      final value = await c.api.config();
+      final root = value['config'];
+      final config = root is Map<String, dynamic>
+          ? root
+          : Map<String, dynamic>.from(value);
+      if (disclaimerStore.isAcknowledged(config, documentHash)) {
+        if (mounted) setState(() => _disclaimerAccepted = true);
+        return true;
+      }
+    } catch (_) {
+      // 内核不可用时退回直接更新旧 data/config.json。
+    }
+    try {
+      await disclaimerStore.saveLocal(documentHash);
+      if (!mounted) return false;
+      setState(() => _disclaimerAccepted = true);
+      return true;
+    } catch (_) {
       return false;
     }
-    if (!mounted) return false;
-    setState(() => _disclaimerAccepted = true);
-    return true;
   }
 
   List<PluginCatalogEntry> get _visibleCatalog {
