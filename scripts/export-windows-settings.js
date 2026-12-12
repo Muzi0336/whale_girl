@@ -5,14 +5,14 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const ROOT = path.resolve(__dirname, '../../..');
+const ROOT = path.resolve(__dirname, '..');
 const SETTINGS_SOURCE = 'launcher/Views/SettingsPage.xaml.cs';
 const APPEARANCE_SOURCE = 'launcher/Appearance.cs';
 const CONFIG_SAVER_SOURCE = 'launcher/ConfigSaver.cs';
 const CONFIG_ROUTE_SOURCE = 'src/http/routes/config.js';
 const SETTINGS_ROUTE_SOURCE = 'src/http/routes/settings.js';
 const SETTINGS_SERVICE_SOURCE = 'src/services/settings.js';
-const RESOURCE_FILE = 'linux/rust/resources/windows-settings.json';
+const RESOURCE_FILE = 'launcher_flutter/assets/config/windows-settings.json';
 
 const EXPECTED = Object.freeze({
   fieldSpec: 48,
@@ -1506,8 +1506,8 @@ function buildWindowsSettings() {
 
   return {
     schema: 'whale-girl/windows-settings/v1',
-    generatedBy: 'linux/rust/tools/export-windows-settings.js',
-    rustUsage: 'const WINDOWS_SETTINGS_JSON: &str = include_str!("../resources/windows-settings.json");',
+    generatedBy: 'scripts/export-windows-settings.js',
+    flutterUsage: 'assets/config/windows-settings.json',
     source: {
       settingsPage: SETTINGS_SOURCE,
       fieldSpecContract: {

@@ -116,7 +116,7 @@ test('local release packaging stages Flutter instead of the WPF fallback', () =>
   assert.doesNotMatch(releaseScript, /launcher\\publish\\WhaleLauncher\.exe/);
 });
 
-test('Linux GTK packaging stays on its existing data bundle', () => {
+test('Flutter Linux packaging keeps its existing data bundle layout', () => {
   const linux = read('launcher_flutter/linux/CMakeLists.txt');
   assert.match(linux, /set\(INSTALL_BUNDLE_DATA_DIR "\$\{CMAKE_INSTALL_PREFIX\}\/data"\)/);
   assert.doesNotMatch(linux, /launcher_runtime/);

@@ -11,7 +11,7 @@ const {
   buildWindowsSettings,
   parseFieldSpecs,
   renderJson,
-} = require('../linux/rust/tools/export-windows-settings');
+} = require('../scripts/export-windows-settings');
 
 const root = path.resolve(__dirname, '..');
 const resourcePath = path.join(root, RESOURCE_FILE);
@@ -35,7 +35,7 @@ test('the exporter counts every FieldSpec and never silently drops one', () => {
   assert.equal(new Set(fields.map((field) => field.path)).size, fields.length);
 });
 
-test('every resource field has the keys a Linux control generator needs', () => {
+test('every resource field has the keys the Flutter settings form needs', () => {
   const required = ['path', 'label', 'kind', 'hint', 'min', 'max', 'step', 'options', 'interface'];
   for (const field of fields) {
     for (const key of required) {
@@ -212,7 +212,7 @@ test('the lightweight C# parser ignores strings/comments and handles arrays and 
   assert.equal(parsed.specs[1].scope, 'dynamic');
 });
 
-test('resource remains compact enough for include_str! and ships source hashes', () => {
+test('resource remains compact enough for the bundled Flutter asset and ships source hashes', () => {
   assert.ok(Buffer.byteLength(resourceText) < 256 * 1024);
   assert.ok(resource.source.files.length >= 4);
   for (const file of resource.source.files) {

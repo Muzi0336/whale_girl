@@ -7,6 +7,10 @@
 - 发布 Flutter Windows 启动器独立测试安装包，默认窗口按桌面可用空间打开。
 - 设置页增加新版本模型候选及免费模型信息，DeepSeek 排在服务商列表首位。
 
+### 改进
+
+- 移除旧的 Rust/GTK Linux 启动器及其 deb/AppImage 打包、发版工作流；保留 Flutter 启动器的 Linux 平台工程和 `bridge_linux` 桥接源码。
+
 
 ## 待发布 · Flutter 独立测试产物
 

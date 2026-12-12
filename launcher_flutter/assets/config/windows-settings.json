@@ -1,7 +1,7 @@
 {
   "schema": "whale-girl/windows-settings/v1",
-  "generatedBy": "linux/rust/tools/export-windows-settings.js",
-  "rustUsage": "const WINDOWS_SETTINGS_JSON: &str = include_str!(\"../resources/windows-settings.json\");",
+  "generatedBy": "scripts/export-windows-settings.js",
+  "flutterUsage": "assets/config/windows-settings.json",
   "source": {
     "settingsPage": "launcher/Views/SettingsPage.xaml.cs",
     "fieldSpecContract": {
