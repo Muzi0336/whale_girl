@@ -1,7 +1,8 @@
 # 鲸鲸 Flutter 启动器
 
-这是与保留中的 WPF 启动器并行开发的 Windows / Linux / macOS 共享界面。
-视觉基准仍为 `../launcher/`，当前阶段先完成可运行主框架，不替换旧启动器。
+Windows 安装包入口已切换到 Flutter；WPF 源码保留为回退参考，Linux GTK 继续使用
+原有实现。Windows 运行包保留 `WhaleLauncher.exe` 名称，DLL 放在 EXE 同级，
+Flutter 资源和语音适配器放在 `launcher_runtime/`，用户数据仍只在 `data/`。
 
 ## 已搭好的框架
 
@@ -29,7 +30,9 @@
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' test
 & 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build bundle
 $env:PATH = 'C:\BuildTools;' + $env:PATH
-& 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat' build windows --release --no-tree-shake-icons
+pwsh -NoProfile -File scripts\build-windows.ps1 `
+  -Version 4.4.0 `
+  -Flutter 'D:\yg\knowcamp\tools\FVM\default\bin\flutter.bat'
 ```
 
 当前机器使用最小化 Visual Studio Build Tools：
@@ -59,7 +62,7 @@ WPF 参考截图保存在 `.preview/wpf/`，后续用于 golden 和人工对照�
 
 ## 本地回归验证（2026-12-10）
 
-修复分支 `fix/flutter-launcher-regressions`，不推送。WPF 源码与产物保持原样。
+修复分支 `fix/flutter-launcher-regressions`，不推送。WPF 源码保留，Windows 安装包改用 Flutter。
 
 - 后台轮询与启动/停止操作状态分离；进程退出后不再继续显示为自有运行进程。
 - 离线配置复用宿主 `launcherSnapshot.js`，串行保存，保留宿主校验与配置优先级。

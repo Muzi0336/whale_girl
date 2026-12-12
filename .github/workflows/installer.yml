@@ -114,6 +114,13 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Flutter 3.50.2（构建 Windows 启动器）
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+          cache: true
+
       - name: 环境版本
         shell: pwsh
         run: |
@@ -156,6 +163,8 @@ jobs:
           $need = @(
             'installer/whale.iss',
             'launcher/WhaleLauncher.csproj',
+            'launcher_flutter/windows/CMakeLists.txt',
+            'launcher_flutter/scripts/build-windows.ps1',
             'scripts/build-runtime.ps1',
             'scripts/fetch-dotnet-runtime.ps1',
             'scripts/sign-windows.ps1',
@@ -214,36 +223,31 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/fetch-vb-cable.ps1
 
-      - name: 发布启动器（framework-dependent 单文件）
+      - name: 构建 Flutter 启动器
         shell: pwsh
         run: |
-          # 版本号必须从这里注入：csproj 里的 4.0.2 只是本机默认值。
-          # 不传的话 CI 出的 exe 文件属性会永远停在 csproj 那个值，
-          # 和安装包 / release-manifest.json 对不上。
-          $packageVersion = (Get-Content package.json -Raw -Encoding utf8 | ConvertFrom-Json).version
-          $metaArgs = @('windows')
-          if ($env:GITHUB_REF_TYPE -eq 'tag') { $metaArgs += @('--tag', $env:GITHUB_REF_NAME) }
-          $metaJson = node scripts/platform-version.js @metaArgs
-          if ($LASTEXITCODE -ne 0) { throw '版本元数据无效' }
-          $meta = $metaJson | ConvertFrom-Json
-          if ($meta.version -ne $env:version) { throw '工作流版本与package版本不一致' }
-          dotnet publish launcher/WhaleLauncher.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:PublishSingleFile=true `
-            "-p:Version=$($meta.version)" `
-            "-p:FileVersion=$($meta.fileVersion)" `
-            "-p:AssemblyVersion=$($meta.fileVersion)" `
-            "-p:ProductVersion=$($meta.productVersion)" `
-            -o launcher/publish `
-            --nologo
-          if ($LASTEXITCODE -ne 0) { Write-Output '::error title=启动器发布失败::dotnet publish 退出码非 0'; exit 1 }
-          Copy-Item launcher/publish/WhaleLauncher.exe .\WhaleLauncher.exe -Force
+          # 构建脚本只临时改 pubspec 版本，结束后恢复源码；生成物里的版本资源保持发布版本。
+          $release = (pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version | Select-Object -Last 1).Trim()
+          if ($LASTEXITCODE -ne 0) { Write-Output '::error title=Flutter 启动器构建失败::build-windows.ps1 退出码非 0'; exit 1 }
+          $releaseExe = Join-Path $release 'WhaleLauncher.exe'
+          if (-not (Test-Path $releaseExe)) { throw "Flutter 产物缺少 WhaleLauncher.exe：$release" }
+
+          $required = @(
+            'flutter_windows.dll',
+            'launcher_runtime\icudtl.dat',
+            'launcher_runtime\app.so',
+            'launcher_runtime\flutter_assets\AssetManifest.bin',
+            'launcher_runtime\voice_host\voice_host.exe'
+          )
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path $release $_)) }
+          if ($missing) { throw "Flutter 产物不完整：$($missing -join '、')" }
+
+          Copy-Item $releaseExe .\WhaleLauncher.exe -Force
           $exe = Get-Item .\WhaleLauncher.exe
-          if ($exe.VersionInfo.FileVersion -ne $meta.fileVersion) { throw '启动器实际FileVersion与预期不一致' }
-          if ($exe.VersionInfo.ProductVersion -ne $meta.productVersion) { throw '启动器实际ProductVersion与预期不一致' }
-          Write-Output ("启动器：{0:N0} KB，文件版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.FileVersion)
+          if ($exe.VersionInfo.ProductVersion -ne $env:version) {
+            throw "启动器 ProductVersion 是 $($exe.VersionInfo.ProductVersion)，预期 $env:version"
+          }
+          Write-Output ("Flutter 启动器：{0:N0} KB，产品版本 {1}" -f ($exe.Length / 1KB), $exe.VersionInfo.ProductVersion)
 
       # ---------- 签名（第 1 轮：启动器）----------
       # 顺序不能反：启动器必须先签、后编译安装包，否则包里嵌的还是未签名 exe。
@@ -291,7 +295,6 @@ jobs:
             exit 1
           }
           Copy-Item $signed[0].FullName .\WhaleLauncher.exe -Force
-          Copy-Item $signed[0].FullName .\launcher\publish\WhaleLauncher.exe -Force
           $sig = Get-AuthenticodeSignature .\WhaleLauncher.exe
           Write-Output "启动器签名：$($sig.Status) / $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') {
@@ -306,6 +309,12 @@ jobs:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: pwsh -NoProfile -File scripts/sign-windows.ps1 -Path .\WhaleLauncher.exe
+
+      - name: 回填签好名的 Flutter 启动器
+        shell: pwsh
+        run: |
+          $release = 'launcher_flutter\build\windows\x64\runner\Release'
+          Copy-Item .\WhaleLauncher.exe (Join-Path $release 'WhaleLauncher.exe') -Force
 
       - name: 准备 Inno Setup 7（仓库自带编译器，不跑安装程序）
         shell: pwsh
@@ -443,6 +452,11 @@ jobs:
 
           $expect = @(
             'WhaleLauncher.exe',
+            'flutter_windows.dll',
+            'launcher_runtime\icudtl.dat',
+            'launcher_runtime\app.so',
+            'launcher_runtime\flutter_assets\AssetManifest.bin',
+            'launcher_runtime\voice_host\voice_host.exe',
             'server.js',
             'src\core\master.js',
             'bridge\engine.py',
@@ -467,6 +481,11 @@ jobs:
           if ($missing) {
             Write-Output "::error title=安装后缺文件::$($missing -join '、')"
             exit 1
+          }
+          foreach ($stale in @('data\flutter_assets', 'data\icudtl.dat', 'data\app.so')) {
+            if (Test-Path (Join-Path $dir $stale)) {
+              throw "Flutter 运行时仍混在用户数据目录：$stale"
+            }
           }
           $consoleDir = Join-Path $dir '手机远程控制'
           $bom = [IO.File]::ReadAllBytes((Join-Path $consoleDir 'windows-setup.ps1'))
@@ -608,7 +627,7 @@ jobs:
           # data\ 必须一起建：它是程序首次运行时才 mkdir 的，安装器没有 [Dirs] 段不会创建它；
           # 不建的话下面 Set-Content 直接报 "Could not find a part of the path"，测的是崩溃不是行为。
           Write-Output '覆盖烟测：第 2 步，伪造 4.0.1 残留与用户数据'
-          foreach ($d in @("$dir\data", "$dir\personas", "$dir\resources", "$dir\runtime\vb-cable")) {
+          foreach ($d in @("$dir\data", "$dir\data\plugins", "$dir\data\flutter_assets", "$dir\personas", "$dir\resources", "$dir\runtime\vb-cable")) {
             New-Item -ItemType Directory -Force -Path $d | Out-Null
           }
           Set-Content -LiteralPath "$dir\personas\old.json" -Value '{"old":true}' -Encoding utf8
@@ -618,6 +637,11 @@ jobs:
           Set-Content -LiteralPath "$dir\src\adapters\bilibili.js" -Value '// old adapter' -Encoding utf8
           Set-Content -LiteralPath "$dir\手机远程控制\3 - 显示配对 Key.cmd" -Value '@echo off' -Encoding ascii
           Set-Content -LiteralPath "$dir\data\keep-me.txt" -Value 'keep' -Encoding utf8
+          Set-Content -LiteralPath "$dir\data\launcher-theme.json" -Value '{"id":"keep-theme"}' -Encoding utf8
+          Set-Content -LiteralPath "$dir\data\plugins\keep.json" -Value '{"id":"keep-plugin"}' -Encoding utf8
+          Set-Content -LiteralPath "$dir\data\icudtl.dat" -Value 'old flutter icu' -Encoding utf8
+          Set-Content -LiteralPath "$dir\data\app.so" -Value 'old flutter aot' -Encoding utf8
+          Set-Content -LiteralPath "$dir\data\flutter_assets\AssetManifest.bin" -Value 'old flutter assets' -Encoding utf8
           if (-not (Test-Path "$dir\config.json")) {
             Set-Content -LiteralPath "$dir\config.json" -Value '{"apiKey":"probe","custom":123}' -Encoding utf8
           }
@@ -641,6 +665,12 @@ jobs:
           }
           if (-not (Test-Path "$dir\data\keep-me.txt")) {
             $problems += '覆盖安装把 data\ 里的文件删了'
+          }
+          foreach ($stale in @("$dir\data\flutter_assets", "$dir\data\icudtl.dat", "$dir\data\app.so")) {
+            if (Test-Path $stale) { $problems += "旧 Flutter 运行时仍在 data\\：$stale" }
+          }
+          foreach ($userFile in @("$dir\data\launcher-theme.json", "$dir\data\plugins\keep.json")) {
+            if (-not (Test-Path $userFile)) { $problems += "覆盖安装删除了用户文件：$userFile" }
           }
           if (-not (Test-Path "$dir\config.json")) {
             $problems += '覆盖安装把 config.json 删了'

@@ -12,6 +12,7 @@
 
 ### 改进
 
+- Windows 安装包切换到 Flutter 启动器，继续使用 `WhaleLauncher.exe` 入口；DLL 与 EXE 同级，Flutter 资源、AOT 和语音适配器放在 `launcher_runtime/`，不再写入用户 `data/`。
 - Flutter 插件市场按冻结的 WPF 基准重整发现/已安装卡片、等级与官方标识、评论/收藏操作和页内二级页面；README Markdown 支持中文字体、表格、代码与摘要校验图片；补齐快速缓存、镜像竞速和响应式回归测试。
 - WPF 启动器停止功能维护，仅保留作历史视觉/行为参考；后续启动器功能以 Flutter 版本为准。
 

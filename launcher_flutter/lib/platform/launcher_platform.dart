@@ -244,19 +244,33 @@ class LauncherPlatform {
   }
 
   static Future<String> findRoot({String? start}) async {
-    var current = Directory(p.normalize(start ?? Directory.current.path));
-    for (var depth = 0; depth < 10; depth++) {
-      if (File(p.join(current.path, 'server.js')).existsSync() &&
-          Directory(p.join(current.path, 'launcher')).existsSync()) {
-        return current.path;
+    final candidates = <String>{
+      if (start != null) start,
+      if (!Platform.environment.containsKey('FLUTTER_TEST'))
+        p.dirname(Platform.resolvedExecutable),
+      Directory.current.path,
+    };
+    for (final candidate in candidates) {
+      var current = Directory(p.normalize(candidate));
+      for (var depth = 0; depth < 10; depth++) {
+        final server = File(p.join(current.path, 'server.js')).existsSync();
+        final installed =
+            File(p.join(current.path, '.whale-installed.json')).existsSync();
+        final checkout = Directory(p.join(current.path, 'launcher'))
+                .existsSync() ||
+            Directory(p.join(current.path, 'launcher_flutter')).existsSync();
+        if (server && (installed || checkout)) {
+          return current.path;
+        }
+        if (File(p.join(current.path, 'data', 'launcher-ui.json'))
+            .existsSync()) {
+          return current.path;
+        }
+        final parent = current.parent;
+        if (parent.path == current.path) break;
+        current = parent;
       }
-      if (File(p.join(current.path, 'data', 'launcher-ui.json')).existsSync()) {
-        return current.path;
-      }
-      final parent = current.parent;
-      if (parent.path == current.path) break;
-      current = parent;
     }
-    return Directory.current.path;
+    return p.normalize(start ?? Directory.current.path);
   }
 }

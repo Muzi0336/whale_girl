@@ -9,10 +9,12 @@ class VoiceHost {
   Future<Map<String, dynamic>> call(String action,
       [Map<String, dynamic> body = const {}]) async {
     if (!supported) throw UnsupportedError('当前平台尚无与原版等价的语音录制发送适配');
+    final executableDirectory = p.dirname(Platform.resolvedExecutable);
     final candidates = [
-      p.join(p.dirname(Platform.resolvedExecutable), 'voice_host',
+      p.join(executableDirectory, 'launcher_runtime', 'voice_host',
           'voice_host.exe'),
-      p.join(root, 'launcher_flutter', 'build', 'voice_host', 'voice_host.exe'),
+      p.join(root, 'launcher_flutter', 'build', 'windows', 'x64', 'runner',
+          'Release', 'launcher_runtime', 'voice_host', 'voice_host.exe'),
     ];
     final executable = candidates.firstWhere((path) => File(path).existsSync(),
         orElse: () => '');

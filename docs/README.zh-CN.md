@@ -146,7 +146,8 @@ whale-girl/                        # 与仓库一致，运行数据不入库
 │  ├─ pipeline/                    # 消息编排
 │  └─ services/                    # 状态型服务
 ├─ bridge/                         # Python 桥接
-├─ launcher/                       # WPF 启动器源码
+├─ launcher/                       # WPF 回退启动器源码
+├─ launcher_flutter/               # Flutter Windows 启动器源码
 ├─ installer/                      # Inno Setup（自带编译器）
 ├─ scripts/                        # 构建与维护脚本
 ├─ assets/                         # 人设预设与词库

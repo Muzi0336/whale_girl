@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.whalegirl" "\0"
-            VALUE "FileDescription", "whale_launcher" "\0"
+            VALUE "FileDescription", "鲸鲸" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "whale_launcher" "\0"
+            VALUE "InternalName", "WhaleLauncher" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.whalegirl. All rights reserved." "\0"
-            VALUE "OriginalFilename", "whale_launcher.exe" "\0"
-            VALUE "ProductName", "whale_launcher" "\0"
+            VALUE "OriginalFilename", "WhaleLauncher.exe" "\0"
+            VALUE "ProductName", "鲸鲸" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

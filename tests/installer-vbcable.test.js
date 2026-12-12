@@ -90,7 +90,8 @@ test('whale.iss：[InstallDelete] 清掉 4.0.1 才有的文件', () => {
 
 test('whale.iss：[InstallDelete] 不碰用户数据与运行期库', () => {
   const del = section('InstallDelete').toLowerCase();
-  for (const bad of ['data', 'config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
+  assert.doesNotMatch(del, /name:\s*"\{app\}\\data"/, '[InstallDelete] 整目录删了 data，升级会删用户数据');
+  for (const bad of ['config.json', 'backup', 'wechatauto_db', 'wechatauto_logs']) {
     assert.ok(!del.includes(bad), `[InstallDelete] 里出现了 ${bad}，升级会删用户数据`);
   }
   // 整目录删 src / bridge / runtime 会让安装器删不掉正在使用的文件，直接失败

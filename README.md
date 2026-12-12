@@ -150,7 +150,8 @@ whale-girl/                        # repository layout; runtime data is never co
 │  ├─ pipeline/                    # message orchestration
 │  └─ services/                    # stateful services
 ├─ bridge/                         # Python bridge
-├─ launcher/                       # WPF launcher source
+├─ launcher/                       # WPF fallback launcher source
+├─ launcher_flutter/               # Flutter Windows launcher source
 ├─ installer/                      # Inno Setup (bundled compiler)
 ├─ scripts/                        # build and maintenance scripts
 ├─ assets/                         # persona presets and lexicons

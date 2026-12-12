@@ -2,11 +2,13 @@
 ;
 ; 设计要点：
 ;   1. 装到 %LOCALAPPDATA%\Programs\鲸鲸，**安装过程零 UAC**；
-;   2. 启动器（WhaleLauncher.exe）默认以当前用户权限运行，和常规启动的微信同级；
+;   2. Flutter 启动器（WhaleLauncher.exe）默认以当前用户权限运行；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
 ;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）、
 ;      runtime\dotnet\windowsdesktop-runtime-10-win-x64.exe（缺 .NET 10 时由 [Code] 提权装）。
+;      Flutter DLL 放在 EXE 同级，资源和语音适配器放在 launcher_runtime\；
+;      用户配置、主题和插件仍只在 data\。
 ;
 ; 本文件由 GitHub Actions（.github/workflows/installer.yml）编译，本机不再出安装包。
 ; 版本号从命令行传入：ISCC.exe --define=AppVersion=4.0.0 installer\whale.iss
@@ -65,6 +67,13 @@ Name: "phoneconsole\tailscale"; Description: "从官网下载并安装 Tailscale
 ; 覆盖安装前先清掉「只有旧版本才有」的东西。Inno 在装文件之前统一处理这一段。
 ; 绝不能在这里放用户数据或运行期库：删不掉（进程占用）会让整次安装失败。
 [InstallDelete]
+; Flutter 测试包曾把引擎资源写进 data\，与用户数据混放。只清这三个已确认的运行时文件，
+; 不得整目录删除 data\。
+Type: filesandordirs; Name: "{app}\data\flutter_assets"
+Type: files; Name: "{app}\data\icudtl.dat"
+Type: files; Name: "{app}\data\app.so"
+; 启动器运行时由安装包完整提供，覆盖升级时清掉旧的 Flutter 资源和语音适配器。
+Type: filesandordirs; Name: "{app}\launcher_runtime"
 ; 4.0.1 及更早：资源和人格放在 personas\ 与 resources\，4.0 起搬到 assets\。
 ; 整目录删 —— 这两个目录完全由安装包提供，聊天记忆与配置不在其中。
 Type: filesandordirs; Name: "{app}\personas"
@@ -85,7 +94,12 @@ Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"; Tasks: p
 ; Inno 的通配符会跨路径分隔符匹配，按目录名写的通配符会把 site-packages 里
 ; comtypes\tools、pywin\tools 这类**任意层级**的 tools 目录整片吃掉
 ; （4.0 的 CI 烟测就是这么发现 comtypes.tools 缺文件的）。
-Source: "..\launcher\publish\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\WhaleLauncher.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Flutter 引擎和插件 DLL 必须和 EXE 同级，否则 Windows 在进入 wWinMain 前就找不到入口依赖。
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Flutter 资源、AOT 库、ICU 数据和语音适配器属于程序运行时，不进入用户 data\。
+Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
+    Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -141,6 +155,7 @@ Type: filesandordirs; Name: "{app}\bridge"
 Type: filesandordirs; Name: "{app}\examples"
 Type: filesandordirs; Name: "{app}\src"
 Type: filesandordirs; Name: "{app}\assets"
+Type: filesandordirs; Name: "{app}\launcher_runtime"
 ; 安装目录内的 data 属于用户数据：卸载时保留，只清运行时垃圾
 Type: filesandordirs; Name: "{app}\data\media-cache"
 ; .NET 运行时安装包（约 60MB）在安装目录里留着，用户重装/修复时还能手动再跑；
@@ -150,8 +165,8 @@ Type: files; Name: "{app}\runtime\dotnet\*.exe"
 
 [Code]
 { ── .NET 10 桌面运行时：随包安装 ──────────────────────────────────
-  启动器是框架依赖的 .NET 10 WPF 程序。用户机器没有这个运行时，
-  双击只会看到 Windows 的英文报错，所以安装时必须一起装上。
+  语音适配器仍复用 WPF 版语音实现，是框架依赖的 .NET 10 程序。用户机器没有这个
+  运行时，语音功能会直接失败，所以安装时必须一起装上。
 
   设计：应用本身仍然 PrivilegesRequired=lowest（零 UAC 安装）；
   只有「检测到缺运行时」时，才用 ShellExec runas 单独提权跑随包的
