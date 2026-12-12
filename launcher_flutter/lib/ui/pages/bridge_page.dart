@@ -260,7 +260,7 @@ class _BridgePageState extends State<BridgePage> {
                   subtitle: '账号：点一下卡片就切换到这个号\n桥接没连上，读不到账号。先确认微信已登录、桥接在跑。',
                   actions: <Widget>[
                     LauncherButton('发言范围·黑白名单', onPressed: _openContacts),
-                    LauncherButton('⟳ 刷新账号', onPressed: _refreshAccounts),
+                    RefreshButton(onPressed: _refreshAccounts),
                     LauncherButton('↻ 重启桥接',
                         onPressed: c.isBusy ? null : c.restartBridge),
                   ],

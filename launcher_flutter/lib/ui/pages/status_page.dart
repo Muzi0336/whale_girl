@@ -220,7 +220,7 @@ class _StatusPageState extends State<StatusPage> {
           PageHeader(
             title: '状态',
             actions: <Widget>[
-              LauncherButton('⟳ 刷新', icon: Icons.refresh, onPressed: () async {
+              RefreshButton(onPressed: () async {
                 await c.refreshStatus();
                 await _refreshRecent();
               }),

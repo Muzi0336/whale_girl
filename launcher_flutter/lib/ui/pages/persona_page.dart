@@ -82,16 +82,26 @@ class _PersonaPageState extends State<PersonaPage> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final data = (await c.api.get('/api/persona')).data;
+      final presetsFuture = c.api.personPresets().then<Map<String, dynamic>?>(
+            (value) => value,
+            onError: (_) => null,
+          );
+      final results = await Future.wait<Object>([
+        c.api.get('/api/persona'),
+        c.api.settings(),
+        c.api.config(),
+      ]);
+      final personaResult = results[0] as LauncherApiResult;
+      final data = personaResult.data;
       if (!mounted) return;
       final persona = data['persona'] is Map<String, dynamic>
           ? data['persona'] as Map<String, dynamic>
           : data;
       String str(String key) => '${persona[key] ?? ''}';
-      final settings = await c.api.settings();
+      final settings = results[1] as Map<String, dynamic>;
+      final configData = results[2] as Map<String, dynamic>;
       final config =
-          (await c.api.config())['config'] as Map<String, dynamic>? ??
-              <String, dynamic>{};
+          configData['config'] as Map<String, dynamic>? ?? <String, dynamic>{};
       final personaConfig =
           config['persona'] as Map<String, dynamic>? ?? <String, dynamic>{};
       final chatConfig =
@@ -157,10 +167,10 @@ class _PersonaPageState extends State<PersonaPage> {
         _error = null;
       });
       try {
-        final presetData = await c.api.personPresets();
+        final presetData = await presetsFuture;
+        if (presetData == null || !mounted) return;
         final raw = presetData['presets'];
         if (raw is List) {
-          if (!mounted) return;
           setState(() {
             _presetIds = {
               for (final item in raw.whereType<Map<String, dynamic>>())
@@ -519,11 +529,12 @@ class _PersonaPageState extends State<PersonaPage> {
                 title: '人设',
                 subtitle: '先设定内心，再选择表达。自动保存成功后，下一轮对话生效。',
                 actions: <Widget>[
-                  LauncherButton('重新读取',
-                      icon: Icons.refresh, onPressed: _loading ? null : _load),
+                  RefreshButton(onPressed: _loading ? null : _load),
                 ],
               ),
               const SizedBox(height: 12),
+              if (_loading) const LinearProgressIndicator(),
+              if (_loading) const SizedBox(height: 8),
               if (_error != null)
                 _ErrorBanner(message: _error!, onRetry: _load),
               LauncherCard(

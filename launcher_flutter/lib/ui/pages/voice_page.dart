@@ -215,7 +215,7 @@ class _VoicePageState extends State<VoicePage> {
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         PageHeader(
             title: '语音发送',
-            actions: [LauncherButton('刷新', onPressed: _busy ? null : _load)]),
+            actions: [RefreshButton(onPressed: _busy ? null : _load)]),
         const SizedBox(height: 12),
         Small(_status),
         const SizedBox(height: 12),

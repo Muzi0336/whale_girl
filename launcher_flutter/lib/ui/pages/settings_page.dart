@@ -681,11 +681,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(width: 9),
                 ],
                 Expanded(child: Small(_status, color: colors.muted)),
-                LauncherButton(
-                  '重新读取',
-                  icon: Icons.refresh,
-                  onPressed: _busy ? null : _load,
-                ),
+                RefreshButton(onPressed: _busy ? null : _load),
               ],
             ),
           ),

@@ -121,9 +121,8 @@ class _PluginsPageState extends State<PluginsPage> {
         }),
       ]);
       if (mounted) {
-        setState(() => _status = errors.isEmpty
-            ? ''
-            : '${errors.join('；')}。已有内容仍可使用，点刷新重试。');
+        setState(() => _status =
+            errors.isEmpty ? '' : '${errors.join('；')}。已有内容仍可使用，点刷新重试。');
       }
     } finally {
       _refreshing = false;
@@ -795,7 +794,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     PageHeader(title: '插件市场', actions: [
-                      LauncherButton('刷新',
+                      RefreshButton(
                           onPressed: _loading
                               ? null
                               : () => _refresh(forceCatalog: true)),
@@ -869,16 +868,16 @@ class _PluginsPageState extends State<PluginsPage> {
                         ]),
                     if (_status.isNotEmpty || _loading || _busyId != null)
                       Padding(
-                        padding: const EdgeInsets.only(top: 6, bottom: 8),
-                        child: Row(children: [
-                          Expanded(child: Small(_status)),
-                          if (_loading || _busyId != null)
-                            const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 1.5))
-                        ])),
+                          padding: const EdgeInsets.only(top: 6, bottom: 8),
+                          child: Row(children: [
+                            Expanded(child: Small(_status)),
+                            if (_loading || _busyId != null)
+                              const SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 1.5))
+                          ])),
                     Expanded(
                         child: Scrollbar(
                             controller: _listScroll,

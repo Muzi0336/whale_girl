@@ -320,10 +320,11 @@ class _MomentsPageState extends State<MomentsPage> {
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                const PageHeader(
+                PageHeader(
                   title: '朋友圈',
                   subtitle:
                       '读取使用当前桥接账号的本地缓存，未浏览过的动态可能不在缓存里。互动会短暂操作微信窗口，执行后请在微信中确认。',
+                  actions: <Widget>[RefreshButton(onPressed: _loadSettings)],
                 ),
                 const SizedBox(height: 12),
                 LauncherCard(
@@ -387,7 +388,6 @@ class _MomentsPageState extends State<MomentsPage> {
                           LauncherButton('立即发表一条',
                               onPressed:
                                   c.snapshot.nodeUp ? _publishNow : null),
-                          LauncherButton('刷新状态', onPressed: _loadSettings),
                         ]),
                         const SizedBox(height: 8),
                         const Small(

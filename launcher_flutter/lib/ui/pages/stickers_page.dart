@@ -296,7 +296,7 @@ class _StickersPageState extends State<StickersPage> {
                       onPressed: _directory.isEmpty
                           ? c.openDataDirectory
                           : () => c.platform.openPath(_directory)),
-                  LauncherButton('⟳ 刷新', icon: Icons.refresh, onPressed: _load),
+                  RefreshButton(onPressed: _load),
                 ],
               ),
               const SizedBox(height: 12),

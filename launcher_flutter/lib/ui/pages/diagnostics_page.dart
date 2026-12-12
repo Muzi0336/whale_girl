@@ -402,11 +402,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           PageHeader(
             title: '诊断',
             actions: <Widget>[
-              LauncherButton(
-                '重新自检',
-                icon: Icons.refresh,
-                onPressed: _busy ? null : _recheck,
-              ),
+              RefreshButton(onPressed: _busy ? null : _recheck),
               LauncherButton(
                 'UIA 自检',
                 icon: Icons.accessibility_new,

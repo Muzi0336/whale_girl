@@ -348,6 +348,30 @@ class LauncherAppController extends ChangeNotifier {
     await refreshStatus();
   }
 
+  void shutdownForExit() {
+    _pollTimer?.cancel();
+    _logTimer?.cancel();
+    _pollTimer = null;
+    _logTimer = null;
+    final bridge = _bridge;
+    if (bridge != null && bridge.exitCode == null) {
+      try {
+        Process.killPid(bridge.process.pid, ProcessSignal.sigterm);
+      } catch (_) {}
+    }
+    final kernel = _kernel;
+    if (kernel != null && kernel.exitCode == null) {
+      try {
+        Process.killPid(kernel.process.pid, ProcessSignal.sigterm);
+      } catch (_) {}
+    }
+    _bridge = null;
+    _kernel = null;
+    final phone = _phoneControl;
+    _phoneControl = null;
+    if (phone != null) unawaited(phone.dispose());
+  }
+
   Future<void> restartAll() async {
     await stopAll(force: false);
     await startAll();

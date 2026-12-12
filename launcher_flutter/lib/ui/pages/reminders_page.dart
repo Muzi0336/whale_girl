@@ -205,9 +205,7 @@ class _RemindersPageState extends State<RemindersPage> {
           PageHeader(
               title: '主动与提醒',
               subtitle: '到点自动发送；发送失败 5 分钟后重试一次；过期的不会补发。',
-              actions: [
-                LauncherButton('刷新', icon: Icons.refresh, onPressed: _load)
-              ]),
+              actions: [RefreshButton(onPressed: _load)]),
           const SizedBox(height: 12),
           if (_loading) const LinearProgressIndicator(),
           LauncherCard(

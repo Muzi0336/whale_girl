@@ -32,7 +32,9 @@ Future<void> main() async {
       backgroundColor: Colors.transparent,
       skipTaskbar: false,
     );
-    await windowManager.setPreventClose(true);
+    // Native close must reach the Win32 message loop. The previous intercepted
+    // path could leave a black window and a live process when plugins stalled.
+    await windowManager.setPreventClose(false);
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
       await windowManager.focus();

@@ -12,6 +12,16 @@ Widget themed(Widget child) => LauncherTheme(
     child: MaterialApp(home: Scaffold(body: child)));
 
 void main() {
+  testWidgets('refresh action uses one shared label and icon', (tester) async {
+    var clicked = false;
+    await tester
+        .pumpWidget(themed(RefreshButton(onPressed: () => clicked = true)));
+    expect(find.text('刷新'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    await tester.tap(find.text('刷新'));
+    expect(clicked, true);
+  });
+
   for (final width in [260.0, 390.0, 600.0, 880.0, 1240.0]) {
     testWidgets('header right edge and overflow actions at $width',
         (tester) async {
@@ -121,5 +131,26 @@ void main() {
     expect(key.currentState!.hasPendingChanges, false);
     expect(calls, 3);
     expect(await AutoSaveForm.flushAll(), true);
+  });
+
+  testWidgets('close-time save has a hard deadline', (tester) async {
+    final key = GlobalKey<AutoSaveFormState>();
+    final pending = Completer<void>();
+    await tester.pumpWidget(themed(AutoSaveForm(
+        key: key, save: () => pending.future, child: const SizedBox())));
+    key.currentState!.changed(immediate: true);
+    final started = DateTime.now();
+    final saved = await tester.runAsync(
+      () => AutoSaveForm.flushAll(
+        timeout: const Duration(milliseconds: 60),
+      ),
+    );
+    final elapsed = DateTime.now().difference(started);
+    expect(saved, false);
+    expect(elapsed, lessThan(const Duration(milliseconds: 800)));
+    pending.complete();
+    await tester.runAsync(() => key.currentState!.flush());
+    await tester.pump();
+    expect(key.currentState!.hasPendingChanges, false);
   });
 }

@@ -46,25 +46,11 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
   }
 
   @override
-  void onWindowClose() async {
+  void onWindowClose() {
     if (_closing) return;
     _closing = true;
-    try {
-      final saved = await AutoSaveForm.flushAll();
-      if (!mounted) return;
-      if (!saved) {
-        final discard = await showAppDialog(context,
-            title: '仍有未保存的修改',
-            body: '部分设置保存失败。返回后可重试保存，或明确放弃这些修改并退出。',
-            confirm: '放弃修改并退出',
-            cancel: '返回继续编辑',
-            danger: true);
-        if (!discard) return;
-      }
-      await windowManager.destroy();
-    } finally {
-      _closing = false;
-    }
+    controller.shutdownForExit();
+    exit(0);
   }
 
   LauncherAppController get controller => widget.controller;

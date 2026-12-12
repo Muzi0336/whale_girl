@@ -13,11 +13,22 @@ class AutoSaveForm extends StatefulWidget {
   final Future<void> Function() save;
   final Widget child;
   static final Set<AutoSaveFormState> _forms = {};
-  static Future<bool> flushAll() async {
-    for (final form in _forms.toList()) {
-      await form.flush();
+  static Future<bool> flushAll({
+    Duration timeout = const Duration(milliseconds: 1500),
+  }) async {
+    final forms = _forms.toList();
+    final deadline = DateTime.now().add(timeout);
+    for (final form in forms) {
+      if (!form.hasPendingChanges) continue;
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) break;
+      try {
+        await form.flush().timeout(remaining);
+      } on TimeoutException {
+        break;
+      }
     }
-    return _forms.every((form) => !form.hasPendingChanges);
+    return forms.every((form) => !form.hasPendingChanges);
   }
 
   static AutoSaveFormState? of(BuildContext context) =>
@@ -826,6 +837,27 @@ class PageHeader extends StatelessWidget {
       );
     });
   }
+}
+
+class RefreshButton extends StatelessWidget {
+  const RefreshButton({
+    super.key,
+    required this.onPressed,
+    this.label = '刷新',
+    this.kind = LauncherButtonKind.ghost,
+  });
+
+  final VoidCallback? onPressed;
+  final String label;
+  final LauncherButtonKind kind;
+
+  @override
+  Widget build(BuildContext context) => LauncherButton(
+        label,
+        icon: Icons.refresh,
+        kind: kind,
+        onPressed: onPressed,
+      );
 }
 
 class StatusCard extends StatelessWidget {
